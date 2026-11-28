@@ -204,8 +204,9 @@ def check_condition_3_break_or_retest(bars):
         pct_from_bot = ((w_close - active_sup) / active_sup) * 100
         near_bottom = (0.0 <= pct_from_bot <= 3.0) and (w_close >= active_sup)
 
-        # 2. Khối lượng mua tuần nhiều hơn bán (w_buy_v > w_sell_v hoặc nến tuần xanh với lực mua tốt)
-        buy_more_than_sell = (w_buy_v > w_sell_v) or (w_close >= w_open and w_buy_pct >= 48.0)
+        # 2. Bắt buộc nến tuần phải là NẾN XANH / TĂNG (w_close >= w_open) VÀ Khối lượng mua tuần nhiều hơn bán
+        is_green_week = (w_close >= w_open)
+        buy_more_than_sell = is_green_week and (w_buy_v >= w_sell_v or w_buy_pct >= 48.0)
 
         # 3. LOẠI TRỪ CỔ PHIẾU GẦN HỘP ĐỎ (KHÁNG CỰ) HƠN HỘP XANH:
         # Tránh các cổ phiếu đang áp sát cản trên đầu (khoảng cách cản đỏ <= 3.0% hoặc gần cản đỏ hơn đáy hỗ trợ)

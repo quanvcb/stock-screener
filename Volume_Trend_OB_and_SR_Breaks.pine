@@ -135,7 +135,7 @@ else
 
 week_vol_total = week_buy_vol + week_sell_vol
 week_buy_pct = week_vol_total > 0 ? (week_buy_vol / week_vol_total * 100) : 50.0
-is_week_buy_more = (week_buy_vol > week_sell_vol) or (close >= open and week_buy_pct >= 48.0)
+is_week_buy_more = (close >= open) and ((week_buy_vol >= week_sell_vol) or (week_buy_pct >= 48.0))
 
 touch_box = not na(active_sup) and (low <= math.max(sup_top, active_sup * 1.025) or low[1] <= math.max(sup_top, active_sup * 1.025))
 near_bottom = touch_box and (close >= active_sup) and ((close - active_sup) / active_sup <= 0.03)
