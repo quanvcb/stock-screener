@@ -1,0 +1,128 @@
+//@version=5
+indicator("Volume-Trend Order Block & SR Breaks / Retests [Antigravity]", overlay=true, max_boxes_count=500, max_labels_count=500)
+
+// ==============================================================================
+// 1. CẤU HÌNH THÔNG SỐ (INPUTS)
+// ==============================================================================
+grp_trend = "1. Volume-Trend Engine (BigBeluga Style)"
+trend_len   = input.int(14, title="Độ dài Trend ATR", minval=1, group=grp_trend)
+trend_mult  = input.float(2.0, title="Hệ số Multiplier Trend", minval=0.5, step=0.1, group=grp_trend)
+show_cloud  = input.bool(true, title="Hiển thị Mây Xu Hướng (Trend Cloud)", group=grp_trend)
+
+grp_sr = "2. SR Breaks and Resets (ChartPrime Style)"
+pivot_left  = input.int(5, title="Số nến Pivot bên trái (Left Bars)", minval=1, group=grp_sr)
+pivot_right = input.int(2, title="Số nến Pivot bên phải (Right Bars)", minval=1, group=grp_sr)
+vol_filter  = input.bool(true, title="Lọc Khối Lượng Bùng Nổ khi Breakout", group=grp_sr)
+vol_mult    = input.float(0.7, title="Tỷ lệ Volume tối thiểu so với SMA20", minval=0.1, group=grp_sr)
+show_boxes  = input.bool(true, title="Hiển thị Hộp Kháng Cự / Hỗ Trợ (SR Boxes)", group=grp_sr)
+
+// ==============================================================================
+// 2. VOLUME-TREND ORDER BLOCK ENGINE (TREND FILTER)
+// ==============================================================================
+atr_val = ta.atr(trend_len)
+hl2_val = hl2
+
+up_band = hl2_val - trend_mult * atr_val
+dn_band = hl2_val + trend_mult * atr_val
+
+var float trail_up = na
+var float trail_dn = na
+var int trend_dir = 1 // 1: Bullish, -1: Bearish
+
+trail_up := close[1] > trail_up[1] ? math.max(up_band, trail_up[1]) : up_band
+trail_dn := close[1] < trail_dn[1] ? math.min(dn_band, trail_dn[1]) : dn_band
+
+if trend_dir[1] == 1
+    trend_dir := close < trail_up ? -1 : 1
+else
+    trend_dir := close > trail_dn ? 1 : -1
+
+trend_line = trend_dir == 1 ? trail_up : trail_dn
+trend_color = trend_dir == 1 ? color.new(color.green, 20) : color.new(color.red, 20)
+p_trend = plot(trend_line, title="Trailing Trend Line", color=trend_color, linewidth=2)
+p_close = plot(hl2, title="HL2 Baseline", display=display.none)
+
+fill_color = trend_dir == 1 ? color.new(color.green, 85) : color.new(color.red, 85)
+fill(p_trend, p_close, color=show_cloud ? fill_color : na, title="Trend Cloud Fill")
+
+// ==============================================================================
+// 3. SR BREAKS AND RESETS (SUPPORT & RESISTANCE HIGH VOLUME BOXES)
+// ==============================================================================
+pH = ta.pivothigh(high, pivot_left, pivot_right)
+pL = ta.pivotlow(low, pivot_left, pivot_right)
+
+var float active_res = na
+var float broken_res = na
+var int broken_res_bar = na
+var box res_box = na
+
+// Khi có Pivot High mới -> Vẽ Resistance Box
+if not na(pH)
+    active_res := high[pivot_right]
+    res_bar_idx = bar_index - pivot_right
+    if show_boxes
+        res_top = active_res
+        res_bot = math.max(open[pivot_right], close[pivot_right])
+        res_box := box.new(left=res_bar_idx, top=res_top, right=bar_index, bottom=res_bot, 
+                           border_color=color.new(color.red, 40), bgcolor=color.new(color.red, 85))
+
+// Kéo dài hộp kháng cự sang phải
+if not na(res_box) and not na(active_res) and close <= active_res
+    box.set_right(res_box, bar_index)
+
+// Khối lượng trung bình
+vol_sma20 = ta.sma(volume, 20)
+vol_ok = not vol_filter or (volume >= vol_sma20 * vol_mult or volume > volume[1])
+
+// ==============================================================================
+// 4. ĐIỀU KIỆN TÍN HIỆU: ĐIỂM BREAK RES VÀ RETEST
+// ==============================================================================
+// 1. Tín hiệu Break Res (Bứt phá kháng cự)
+break_res = not na(active_res) and ta.crossover(close, active_res) and vol_ok
+break_res_confirmed = break_res and (trend_dir == 1 or close > trend_line)
+
+if break_res
+    broken_res := active_res
+    broken_res_bar := bar_index
+    if not na(res_box)
+        box.set_border_color(res_box, color.new(color.teal, 30))
+        box.set_bgcolor(res_box, color.new(color.teal, 88))
+        box.set_right(res_box, bar_index)
+    active_res := na // Reset sau khi bứt phá
+
+// 2. Tín hiệu Retest (Kiểm định lại cản cũ)
+// Xảy ra khi giá đã vượt cản trong vòng 3 - 25 phiên trước và quay lại test cản thành công
+var bool has_retested = false
+if not na(broken_res) and (bar_index - broken_res_bar) > 2 and (bar_index - broken_res_bar) <= 25
+    retest_condition = (low <= broken_res * 1.025) and (close >= broken_res * 0.98) and (close >= low + (high - low) * 0.25)
+    if retest_condition and not has_retested
+        label.new(bar_index, low, text="🔄 Retest\n(" + str.tostring(close, "#.##") + ")", 
+                  style=label.style_label_up, color=color.new(color.teal, 0), textcolor=color.white, 
+                  size=size.small, tooltip="Điểm Retest kiểm định cản cũ thành công!")
+        has_retested := true
+else if not na(broken_res) and (bar_index - broken_res_bar) > 25
+    broken_res := na
+    has_retested := false
+
+// ==============================================================================
+// 5. HIỂN THỊ NHÃN TRÊN ĐỒ THỊ
+// ==============================================================================
+if break_res_confirmed
+    label.new(bar_index, high, text="🚀 Break Res\n(" + str.tostring(close, "#.##") + ")", 
+              style=label.style_label_down, color=color.green, textcolor=color.white, 
+              size=size.small, tooltip="Điểm Break Res xác nhận bởi Volume-Trend OB Engine!")
+    has_retested := false
+else if break_res
+    label.new(bar_index, high, text="Break Res", 
+              style=label.style_label_down, color=color.new(color.teal, 20), textcolor=color.white, 
+              size=size.tiny)
+    has_retested := false
+
+// ==============================================================================
+// 6. CẢNH BÁO (ALERTS)
+// ==============================================================================
+alertcondition(break_res_confirmed, title="Điểm Break Res (Hội tụ Trend OB)", 
+               message="[TÍN HIỆU MUA] Cổ phiếu {{ticker}} bứt phá kháng cự (Break Res) tại giá {{close}}!")
+
+alertcondition(has_retested, title="Điểm Retest Cản", 
+               message="[TÍN HIỆU RETEST] Cổ phiếu {{ticker}} kiểm định lại cản cũ (Retest) thành công tại giá {{close}}!")

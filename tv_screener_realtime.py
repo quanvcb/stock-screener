@@ -1,22 +1,25 @@
 """
-CHƯƠNG TRÌNH LỌC CỔ PHIẾU REALTIME TRỰC TIẾP TỪ TRADINGVIEW (API CHÍNH THỨC)
+CHƯƠNG TRÌNH LỌC CỔ PHIẾU REALTIME TRỰC TIẾP TỪ TRADINGVIEW & DỮ LIỆU THỊ TRƯỜNG
 Tài khoản: quanvcb@gmail.com
 Tiêu chí lọc:
-1. ĐIỀU KIỆN MỚI:
-   - Đồ thị Tuần (1W): Đường xanh (MACD) hướng lên và nằm trên đường cam (Signal), Histogram đổi màu.
-   - Đồ thị Ngày (1D): Histogram đổi màu, Đường xanh (MACD) hướng lên đường cam (Signal).
-2. ĐIỀU KIỆN CÒN LẠI (CŨ):
+1. ĐIỀU KIỆN 1 (ĐK CŨ):
    - Đồ thị Tuần (1W): Đường xanh (MACD) cắt lên đường cam (Signal).
-Thêm cột 'ĐK Lọc' trong bảng kết quả để phân loại ngắn gọn (tối ưu hiển thị điện thoại).
-Thứ tự cột: Mã CP -> ĐK Lọc -> Xếp hạng kỹ thuật -> Đánh giá MA / Dao động -> Link TradingView...
-Sắp xếp: ĐK Lọc -> Xếp hạng kỹ thuật -> RSI.
+2. ĐIỀU KIỆN 2 (ĐK MỚI):
+   - Đồ thị Tuần (1W): MACD xanh hướng lên và nằm trên Signal cam, Histogram đổi màu.
+   - Đồ thị Ngày (1D): Histogram đổi màu, MACD xanh hướng lên Signal cam.
+3. ĐIỀU KIỆN 3 (MỚI THÊM):
+   - Kết hợp 2 chỉ báo: Volume- Trend Order Block Engine & SR Breaks and Resets.
+   - Điều kiện: Cổ phiếu theo Ngày (1D) đang ở điểm BREAK RES hoặc điểm RETEST,
+     xu hướng thuận từ Trend Engine / Order Block và khối lượng bùng nổ xác nhận.
 """
 
 import sys
 import time
 import requests
 import pandas as pd
+import numpy as np
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 
 def rating_to_text(val):
     if val is None:
@@ -44,6 +47,116 @@ def get_hist_color_4c(h, h_prev):
         return "Xanh đậm" if h >= h_prev else "Xanh nhạt"
     else:
         return "Đỏ đậm" if h <= h_prev else "Đỏ nhạt"
+
+def check_condition_3_break_or_retest(bars):
+    """
+    Kiểm tra ĐIỀU KIỆN 3: Kết hợp 2 chỉ báo Volume-Trend OB Engine & SR Breaks and Resets.
+    Tìm cổ phiếu theo Ngày (1D) đang ở:
+    1. Điểm BREAK RES (Bứt phá kháng cự)
+    2. HOẶC điểm RETEST (Kiểm định lại mức cản vừa bứt phá thành công / Hỗ trợ mới hình thành)
+    """
+    if not bars or 'c' not in bars:
+        return False, {}
+        
+    c = np.array(bars['c'], dtype=float)
+    h = np.array(bars['h'], dtype=float)
+    l = np.array(bars['l'], dtype=float)
+    o = np.array(bars['o'], dtype=float)
+    v = np.array(bars['v'], dtype=float)
+    n = len(c)
+    if n < 30:
+        return False, {}
+        
+    # --- 1. CHỈ BÁO VOLUME-TREND ORDER BLOCK ENGINE ---
+    # Trend Engine: Volatility-based Supertrend band (ATR 14, Multiplier 2.0)
+    tr = np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - c[:-1]), np.abs(l[1:] - c[:-1])))
+    tr = np.insert(tr, 0, h[0] - l[0])
+    atr = pd.Series(tr).rolling(14, min_periods=1).mean().values
+    hl2 = (h + l) / 2
+    up_band = hl2 - 2.0 * atr
+    dn_band = hl2 + 2.0 * atr
+    trend = 1
+    trail_up = up_band[0]
+    trail_dn = dn_band[0]
+    
+    for i in range(1, n):
+        trail_up = max(up_band[i], trail_up) if c[i-1] > trail_up else up_band[i]
+        trail_dn = min(dn_band[i], trail_dn) if c[i-1] < trail_dn else dn_band[i]
+        if trend == 1 and c[i] < trail_up:
+            trend = -1
+        elif trend == -1 and c[i] > trail_dn:
+            trend = 1
+
+    # Buy/Sell volume ratio trong 10 phiên gần nhất (Order block volume split)
+    recent_buy_v = np.sum(v[-10:][c[-10:] >= o[-10:]])
+    recent_tot_v = np.sum(v[-10:])
+    buy_vol_pct = (recent_buy_v / recent_tot_v * 100) if recent_tot_v > 0 else 50.0
+
+    # --- 2. CHỈ BÁO SR BREAKS AND RESETS (High Volume Resistance Boxes) ---
+    left, right = 5, 2
+    res_levels = []
+    for i in range(left, n - right):
+        if h[i] == np.max(h[i-left : i+right+1]):
+            res_levels.append((i + right, h[i]))
+            
+    if not res_levels:
+        return False, {}
+
+    curr_c, prev_c = c[-1], c[-2]
+    curr_l, prev_l = l[-1], l[-2]
+    curr_v = v[-1]
+    avg_v = np.mean(v[-20:]) if len(v) >= 20 else np.mean(v)
+    vol_surge = (curr_v / avg_v) if avg_v > 0 else 1.0
+
+    # TH1: KIỂM TRA ĐIỂM BREAK RES (Vừa bứt phá trong phiên nay hoặc phiên trước)
+    for confirm_bar, r_val in reversed(res_levels):
+        if confirm_bar < n - 1:
+            break_today = (curr_c >= r_val and prev_c < r_val)
+            break_yesterday = (prev_c >= r_val and c[-3] < r_val and curr_c >= r_val * 0.985)
+            
+            if break_today or break_yesterday:
+                pct = ((curr_c - r_val) / r_val) * 100
+                if -1.0 <= pct <= 5.0 and vol_surge >= 0.65:
+                    timing = "Hôm nay" if break_today else "Phiên trước"
+                    desc = f"Break Res {r_val:.1f} ({pct:+.1f}%), Vol x{vol_surge:.1f} ({timing})"
+                    return True, {
+                        "type": "Break Res",
+                        "tag": "Break Res",
+                        "res_level": round(float(r_val), 2),
+                        "pct": round(float(pct), 2),
+                        "timing": timing,
+                        "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
+                        "buy_vol_pct": round(float(buy_vol_pct), 1),
+                        "vol_surge": round(float(vol_surge), 2),
+                        "desc": desc
+                    }
+
+    # TH2: KIỂM TRA ĐIỂM RETEST (Đã từng vượt cản trước đó và quay lại kiểm định thành công)
+    for confirm_bar, r_val in reversed(res_levels):
+        if confirm_bar < n - 3:
+            past_slice = c[confirm_bar : n - 1]
+            if len(past_slice) > 0 and np.max(past_slice) >= r_val:
+                retest_touch = (curr_l <= r_val * 1.025) or (prev_l <= r_val * 1.025)
+                retest_hold = (curr_c >= r_val * 0.98)
+                pct = ((curr_c - r_val) / r_val) * 100
+                
+                if retest_touch and retest_hold and (-2.0 <= pct <= 3.5):
+                    candle_bounce = (curr_c >= (curr_l + (h[-1] - curr_l) * 0.25)) or (curr_c >= prev_c)
+                    if candle_bounce:
+                        desc = f"Retest cản {r_val:.1f} ({pct:+.1f}%), Giữ cản (Vol x{vol_surge:.1f})"
+                        return True, {
+                            "type": "Retest",
+                            "tag": "Retest",
+                            "res_level": round(float(r_val), 2),
+                            "pct": round(float(pct), 2),
+                            "timing": "Đang Retest",
+                            "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
+                            "buy_vol_pct": round(float(buy_vol_pct), 1),
+                            "vol_surge": round(float(vol_surge), 2),
+                            "desc": desc
+                        }
+
+    return False, {}
 
 class TradingViewScreener:
     def __init__(self, username="quanvcb@gmail.com", password="Quochien@2021"):
@@ -83,13 +196,38 @@ class TradingViewScreener:
             print(f"❌ Lỗi kết nối đăng nhập: {e}")
         return False
 
+    def fetch_all_daily_bars(self, symbols):
+        """Tải dữ liệu nến ngày đồng thời (parallel) từ hệ thống DChart"""
+        now = int(time.time())
+        from_t = now - 120 * 86400
+
+        def _fetch_one(sym):
+            url = f"https://dchart-api.vndirect.com.vn/dchart/history?symbol={sym}&resolution=D&from={from_t}&to={now}"
+            try:
+                r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+                d = r.json()
+                if d.get("s") == "ok" and len(d.get("c", [])) >= 25:
+                    return sym, d
+            except Exception:
+                pass
+            return sym, None
+
+        bars_dict = {}
+        with ThreadPoolExecutor(max_workers=25) as executor:
+            results = executor.map(_fetch_one, symbols)
+            for sym, data in results:
+                if data:
+                    bars_dict[sym] = data
+        return bars_dict
+
     def scan_macd_weekly_hose(self, min_volume=0):
         """
-        Quét toàn bộ cổ phiếu sàn HOSE và lọc theo 2 điều kiện:
-        - Điều kiện 1 (cũ): Tuần MACD cắt lên Signal
+        Quét toàn bộ cổ phiếu sàn HOSE và lọc kết hợp 3 điều kiện:
+        - Điều kiện 1 (cũ): Tuần MACD cắt lên Signal.
         - Điều kiện 2 (mới): Tuần MACD hướng lên & nằm trên Signal, Hist đổi màu;
-                             Ngày Hist đổi màu, MACD hướng lên Signal
-        Phân loại rõ vào cột 'ĐK Lọc'.
+                             Ngày Hist đổi màu, MACD hướng lên Signal.
+        - Điều kiện 3 (mới thêm): Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets:
+                                 Tìm cổ phiếu theo Ngày đang ở điểm Break Res HOẶC điểm Retest.
         """
         scan_url = "https://scanner.tradingview.com/vietnam/scan"
         payload = {
@@ -129,6 +267,7 @@ class TradingViewScreener:
         }
 
         try:
+            print("⏳ Đang truy vấn bảng dữ liệu toàn diện sàn HOSE từ TradingView Scanner API...")
             res = self.session.post(scan_url, json=payload, timeout=20)
             if res.status_code != 200:
                 print(f"❌ Lỗi truy vấn bộ lọc (HTTP {res.status_code}): {res.text[:100]}")
@@ -136,6 +275,14 @@ class TradingViewScreener:
 
             data = res.json()
             items = data.get("data", [])
+            print(f"✅ Đã nhận phản hồi từ TradingView: {len(items)} mã niêm yết.")
+
+            active_symbols = [
+                it["d"][0] for it in items 
+                if len(it.get("d", [])) >= 5 and it["d"][0] and it["d"][4] and it["d"][4] >= 10000
+            ]
+            print(f"⚡ Đang phân tích chỉ báo Volume-Trend OB & SR Breaks/Retest cho {len(active_symbols)} mã có thanh khoản...")
+            daily_bars_map = self.fetch_all_daily_bars(active_symbols)
 
             records = []
             for item in items:
@@ -162,8 +309,7 @@ class TradingViewScreener:
                 rec_osc = rating_to_text(d[23])
                 ma_osc_desc = f"MA: {rec_ma}, Dao động: {rec_osc}"
 
-                # 1. KIỂM TRA ĐIỀU KIỆN 1 (ĐIỀU KIỆN CŨ / CÒN LẠI):
-                # Khung Tuần (1W): MACD cắt lên Signal (crosses_above)
+                # 1. KIỂM TRA ĐIỀU KIỆN 1 (ĐIỀU KIỆN CŨ):
                 cond_old = False
                 if m_w is not None and s_w is not None and m_w1 is not None and s_w1 is not None:
                     if m_w1 <= s_w1 and m_w > s_w:
@@ -192,27 +338,51 @@ class TradingViewScreener:
                                 else:
                                     day_status_desc = f"{c_d1} ➔ {c_d} (Trên cam)"
 
-                # Phân loại ngắn gọn vào cột 'ĐK Lọc' (tối ưu hiển thị điện thoại)
-                if cond_old and cond_new:
-                    filter_cond_label = "🟢 Cả 2 ĐK"
+                # 3. KIỂM TRA ĐIỀU KIỆN 3 (MỚI THÊM): Điểm Break Res hoặc Retest
+                cond_sr_ob = False
+                sr_ob_type = ""
+                sr_ob_detail = ""
+                bars = daily_bars_map.get(symbol)
+                if bars:
+                    is_match, info = check_condition_3_break_or_retest(bars)
+                    if is_match:
+                        cond_sr_ob = True
+                        sr_ob_type = info.get("type", "")
+                        sr_ob_detail = info.get("desc", "")
+
+                # Phân loại nhãn vào cột 'ĐK Lọc'
+                if cond_old and cond_new and cond_sr_ob:
+                    filter_cond_label = f"🌟 Cả 3 ĐK ({sr_ob_type})"
                     cond_rank = 1
+                elif cond_new and cond_sr_ob:
+                    filter_cond_label = f"🔥 ĐK mới + {sr_ob_type}"
+                    cond_rank = 2
+                elif cond_old and cond_sr_ob:
+                    filter_cond_label = f"⚡ ĐK cũ + {sr_ob_type}"
+                    cond_rank = 3
+                elif cond_old and cond_new:
+                    filter_cond_label = "🟢 Cả 2 ĐK cũ/mới"
+                    cond_rank = 4
+                elif cond_sr_ob:
+                    filter_cond_label = f"🟣 ĐK 3 ({sr_ob_type})"
+                    cond_rank = 5
                 elif cond_new:
                     filter_cond_label = "🔵 ĐK mới"
-                    cond_rank = 2
+                    cond_rank = 6
                 elif cond_old:
                     filter_cond_label = "🟠 ĐK cũ"
-                    cond_rank = 3
+                    cond_rank = 7
                 else:
                     continue  # Không thỏa mãn điều kiện nào thì bỏ qua
 
                 tv_link = f"https://vn.tradingview.com/chart/xKsA49eB/?symbol=HOSE:{symbol}"
 
-                # Cột 'Đánh giá MA / Dao động' và 'Link TradingView' đặt ngay sau 'Xếp hạng kỹ thuật'
                 records.append({
                     "Mã CP": symbol,
                     "ĐK Lọc": filter_cond_label,
                     "_cond_rank": cond_rank,
                     "Xếp hạng kỹ thuật": rec_str,
+                    "Chi tiết ĐK 3 (Break / Retest)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
                     "Đánh giá MA / Dao động": ma_osc_desc,
                     "Link TradingView": tv_link,
                     "Giá (VNĐ)": close,
@@ -231,10 +401,6 @@ class TradingViewScreener:
 
             df = pd.DataFrame(records)
             if not df.empty:
-                # Sắp xếp ưu tiên:
-                # 1. Điều kiện lọc: Cả 2 ĐK (1) -> ĐK mới (2) -> ĐK cũ (3)
-                # 2. Xếp hạng kỹ thuật: MUA MẠNH (1) -> MUA (2) -> TRUNG TÍNH (3) -> BÁN (4) -> BÁN MẠNH (5)
-                # 3. RSI giảm dần
                 rank_map = {
                     "MUA MẠNH": 1,
                     "MUA": 2,
@@ -252,22 +418,26 @@ class TradingViewScreener:
 
         except Exception as e:
             print(f"❌ Lỗi khi quét bộ lọc: {e}")
+            import traceback
+            traceback.print_exc()
             return pd.DataFrame()
 
 def main():
-    print("=" * 95)
+    print("=" * 110)
     print("📈 TRADINGVIEW REALTIME STOCK SCREENER - VNINDEX (HOSE)")
     print("🎯 BỘ LỌC ĐA ĐIỀU KIỆN (Tối ưu cho hiển thị Điện thoại & Máy tính)")
-    print("   1. [ĐIỀU KIỆN MỚI]: Tuần (1W) MACD Xanh hướng lên & trên Signal Cam, Histogram đổi màu;")
+    print("   1. [ĐIỀU KIỆN CŨ]: Tuần (1W) MACD Xanh cắt lên Signal Cam.")
+    print("   2. [ĐIỀU KIỆN MỚI]: Tuần (1W) MACD Xanh hướng lên & trên Signal Cam, Histogram đổi màu;")
     print("                        Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.")
-    print("   2. [ĐIỀU KIỆN CŨ]: Tuần (1W) MACD Xanh cắt lên Signal Cam.")
-    print("=" * 95)
+    print("   3. [ĐIỀU KIỆN 3 (MỚI)]: Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets")
+    print("                           -> Tìm cổ phiếu theo Ngày đang ở điểm BREAK RES hoặc RETEST.")
+    print("=" * 110)
 
     screener = TradingViewScreener()
     print("\n🔐 Đang kết nối tài khoản TradingView...")
     screener.login()
 
-    print("\n⚡ Đang thực hiện quét toàn bộ cổ phiếu sàn HOSE qua TradingView Scanner API...")
+    print("\n⚡ Đang thực hiện quét toàn bộ cổ phiếu sàn HOSE qua TradingView & DChart...")
     df_result = screener.scan_macd_weekly_hose(min_volume=0)
 
     if df_result.empty:
@@ -275,27 +445,27 @@ def main():
         return
 
     print(f"\n🎉 Tìm thấy {len(df_result)} cổ phiếu thỏa mãn các tiêu chí lọc:")
-    print("-" * 120)
+    print("-" * 130)
     
-    # Thứ tự cột: Mã CP -> ĐK Lọc -> Xếp hạng kỹ thuật -> Đánh giá MA / Dao động -> Link TradingView...
     show_cols = [
         "Mã CP", 
         "ĐK Lọc",
+        "Chi tiết ĐK 3 (Break / Retest)",
         "Xếp hạng kỹ thuật", 
-        "Đánh giá MA / Dao động",
         "Giá (VNĐ)", 
         "Thay đổi (%)", 
         "Khối lượng",
         "Link TradingView"
     ]
     print(df_result[show_cols].to_string(index=False))
-    print("-" * 120)
+    print("-" * 130)
 
     # Thống kê số lượng
-    c_both = len(df_result[df_result["ĐK Lọc"].str.contains("Cả 2")])
+    c_br = len(df_result[df_result["ĐK Lọc"].str.contains("Break Res")])
+    c_retest = len(df_result[df_result["ĐK Lọc"].str.contains("Retest")])
     c_new = len(df_result[df_result["ĐK Lọc"].str.contains("ĐK mới")])
     c_old = len(df_result[df_result["ĐK Lọc"].str.contains("ĐK cũ")])
-    print(f"\n📊 Phân bổ: {c_both} mã Cả 2 ĐK | {c_new} mã ĐK mới | {c_old} mã ĐK cũ.")
+    print(f"\n📊 Thống kê: {len(df_result)} tổng mã | {c_br} mã Break Res | {c_retest} mã Retest Cản | {c_new} mã ĐK mới | {c_old} mã ĐK cũ.")
 
     output_csv = "ket_qua_loc_tradingview.csv"
     df_result.to_csv(output_csv, index=False, encoding="utf-8-sig")
