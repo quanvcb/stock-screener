@@ -10,8 +10,8 @@ trend_mult  = input.float(2.0, title="Hệ số Multiplier Trend", minval=0.5, s
 show_cloud  = input.bool(true, title="Hiển thị Mây Xu Hướng (Trend Cloud)", group=grp_trend)
 
 grp_sr = "2. SR Breaks and Resets (ChartPrime Style)"
-pivot_left  = input.int(5, title="Số nến Pivot bên trái (Left Bars)", minval=1, group=grp_sr)
-pivot_right = input.int(2, title="Số nến Pivot bên phải (Right Bars)", minval=1, group=grp_sr)
+pivot_left  = input.int(3, title="Số nến Pivot bên trái (Left Bars)", minval=1, group=grp_sr)
+pivot_right = input.int(1, title="Số nến Pivot bên phải (Right Bars)", minval=1, group=grp_sr)
 vol_filter  = input.bool(true, title="Lọc Khối Lượng Bùng Nổ khi Breakout", group=grp_sr)
 vol_mult    = input.float(0.7, title="Tỷ lệ Volume tối thiểu so với SMA20", minval=0.1, group=grp_sr)
 show_boxes  = input.bool(true, title="Hiển thị Hộp Kháng Cự / Hỗ Trợ (SR Boxes)", group=grp_sr)

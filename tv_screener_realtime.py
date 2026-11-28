@@ -50,10 +50,12 @@ def get_hist_color_4c(h, h_prev):
 
 def check_condition_3_break_or_retest(bars):
     """
-    Kiểm tra ĐIỀU KIỆN 3: Kết hợp 2 chỉ báo Volume-Trend OB Engine & SR Breaks and Resets.
-    Tìm cổ phiếu theo Ngày (1D) đang ở:
-    1. Điểm BREAK RES (Bứt phá kháng cự)
-    2. HOẶC điểm RETEST (Kiểm định lại mức cản vừa bứt phá thành công / Hỗ trợ mới hình thành)
+    Kiểm tra ĐIỀU KIỆN 3 (Theo nguyên nhân 1 - Chuẩn xác đúng thời điểm của nến breakout):
+    - Cản kháng cự lấy theo Pivot High ngắn hạn gần nhất (left=3, right=1) nhạy bén với các đỉnh vừa tạo.
+    - ĐIỂM BREAK RES: CHỈ lấy đúng phiên nến vừa bứt phá qua cản (Close >= Res và Close[1] < Res),
+      tức là phiên nến hiện tại chính là phiên đầu tiên vượt cản.
+    - ĐIỂM RETEST: Cổ phiếu đã từng bứt phá cản trong vòng 2 - 20 phiên trước và phiên hiện tại
+      lùi về kiểm định (chạm hoặc giữ vững trên cản cũ, nến rút chân/bật tăng).
     """
     if not bars or 'c' not in bars:
         return False, {}
@@ -64,11 +66,10 @@ def check_condition_3_break_or_retest(bars):
     o = np.array(bars['o'], dtype=float)
     v = np.array(bars['v'], dtype=float)
     n = len(c)
-    if n < 30:
+    if n < 25:
         return False, {}
         
     # --- 1. CHỈ BÁO VOLUME-TREND ORDER BLOCK ENGINE ---
-    # Trend Engine: Volatility-based Supertrend band (ATR 14, Multiplier 2.0)
     tr = np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - c[:-1]), np.abs(l[1:] - c[:-1])))
     tr = np.insert(tr, 0, h[0] - l[0])
     atr = pd.Series(tr).rolling(14, min_periods=1).mean().values
@@ -92,15 +93,26 @@ def check_condition_3_break_or_retest(bars):
     recent_tot_v = np.sum(v[-10:])
     buy_vol_pct = (recent_buy_v / recent_tot_v * 100) if recent_tot_v > 0 else 50.0
 
-    # --- 2. CHỈ BÁO SR BREAKS AND RESETS (High Volume Resistance Boxes) ---
-    left, right = 5, 2
-    res_levels = []
-    for i in range(left, n - right):
-        if h[i] == np.max(h[i-left : i+right+1]):
-            res_levels.append((i + right, h[i]))
+    # --- 2. CHỈ BÁO SR BREAKS AND RESETS (Mô hình chính xác theo TradingView) ---
+    left, right = 3, 1
+    active_res = None
+    broken_res = None
+    broken_bar = None
+    breakout_at_current_bar = False
+    last_break_res = None
+
+    for i in range(left + right, n):
+        pivot_bar = i - right
+        if h[pivot_bar] == np.max(h[pivot_bar - left : pivot_bar + right + 1]):
+            active_res = h[pivot_bar]
             
-    if not res_levels:
-        return False, {}
+        if active_res is not None and c[i] >= active_res and c[i-1] < active_res:
+            broken_res = active_res
+            broken_bar = i
+            last_break_res = active_res
+            active_res = None
+            if i == n - 1:
+                breakout_at_current_bar = True
 
     curr_c, prev_c = c[-1], c[-2]
     curr_l, prev_l = l[-1], l[-2]
@@ -108,53 +120,43 @@ def check_condition_3_break_or_retest(bars):
     avg_v = np.mean(v[-20:]) if len(v) >= 20 else np.mean(v)
     vol_surge = (curr_v / avg_v) if avg_v > 0 else 1.0
 
-    # TH1: KIỂM TRA ĐIỂM BREAK RES (Vừa bứt phá trong phiên nay hoặc phiên trước)
-    for confirm_bar, r_val in reversed(res_levels):
-        if confirm_bar < n - 1:
-            break_today = (curr_c >= r_val and prev_c < r_val)
-            break_yesterday = (prev_c >= r_val and c[-3] < r_val and curr_c >= r_val * 0.985)
-            
-            if break_today or break_yesterday:
-                pct = ((curr_c - r_val) / r_val) * 100
-                if -1.0 <= pct <= 5.0 and vol_surge >= 0.65:
-                    timing = "Hôm nay" if break_today else "Phiên trước"
-                    desc = f"Break Res {r_val:.1f} ({pct:+.1f}%), Vol x{vol_surge:.1f} ({timing})"
-                    return True, {
-                        "type": "Break Res",
-                        "tag": "Break Res",
-                        "res_level": round(float(r_val), 2),
-                        "pct": round(float(pct), 2),
-                        "timing": timing,
-                        "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
-                        "buy_vol_pct": round(float(buy_vol_pct), 1),
-                        "vol_surge": round(float(vol_surge), 2),
-                        "desc": desc
-                    }
+    # TH1: ĐIỂM BREAK RES CHUẨN XÁC (Đúng phiên bứt phá hôm nay)
+    if breakout_at_current_bar and last_break_res is not None:
+        pct = ((curr_c - last_break_res) / last_break_res) * 100
+        desc = f"Break Res {last_break_res:.1f} ({pct:+.1f}%), Vol x{vol_surge:.1f} (Đúng phiên nay)"
+        return True, {
+            "type": "Break Res",
+            "tag": "Break Res",
+            "res_level": round(float(last_break_res), 2),
+            "pct": round(float(pct), 2),
+            "timing": "Đúng phiên nay",
+            "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
+            "buy_vol_pct": round(float(buy_vol_pct), 1),
+            "vol_surge": round(float(vol_surge), 2),
+            "desc": desc
+        }
 
-    # TH2: KIỂM TRA ĐIỂM RETEST (Đã từng vượt cản trước đó và quay lại kiểm định thành công)
-    for confirm_bar, r_val in reversed(res_levels):
-        if confirm_bar < n - 3:
-            past_slice = c[confirm_bar : n - 1]
-            if len(past_slice) > 0 and np.max(past_slice) >= r_val:
-                retest_touch = (curr_l <= r_val * 1.025) or (prev_l <= r_val * 1.025)
-                retest_hold = (curr_c >= r_val * 0.98)
-                pct = ((curr_c - r_val) / r_val) * 100
-                
-                if retest_touch and retest_hold and (-2.0 <= pct <= 3.5):
-                    candle_bounce = (curr_c >= (curr_l + (h[-1] - curr_l) * 0.25)) or (curr_c >= prev_c)
-                    if candle_bounce:
-                        desc = f"Retest cản {r_val:.1f} ({pct:+.1f}%), Giữ cản (Vol x{vol_surge:.1f})"
-                        return True, {
-                            "type": "Retest",
-                            "tag": "Retest",
-                            "res_level": round(float(r_val), 2),
-                            "pct": round(float(pct), 2),
-                            "timing": "Đang Retest",
-                            "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
-                            "buy_vol_pct": round(float(buy_vol_pct), 1),
-                            "vol_surge": round(float(vol_surge), 2),
-                            "desc": desc
-                        }
+    # TH2: ĐIỂM RETEST (Đã từng vượt cản trước đó và phiên hiện tại kiểm định thành công)
+    if broken_res is not None and broken_bar is not None and (n - 20 <= broken_bar <= n - 2):
+        retest_touch = (curr_l <= broken_res * 1.025) or (prev_l <= broken_res * 1.025)
+        retest_hold = (curr_c >= broken_res * 0.98)
+        pct = ((curr_c - broken_res) / broken_res) * 100
+        
+        if retest_touch and retest_hold and (-2.0 <= pct <= 3.5):
+            candle_bounce = (curr_c >= (curr_l + (h[-1] - curr_l) * 0.25)) or (curr_c >= prev_c)
+            if candle_bounce:
+                desc = f"Retest cản {broken_res:.1f} ({pct:+.1f}%), Giữ cản (Vol x{vol_surge:.1f})"
+                return True, {
+                    "type": "Retest",
+                    "tag": "Retest",
+                    "res_level": round(float(broken_res), 2),
+                    "pct": round(float(pct), 2),
+                    "timing": "Đang Retest",
+                    "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
+                    "buy_vol_pct": round(float(buy_vol_pct), 1),
+                    "vol_surge": round(float(vol_surge), 2),
+                    "desc": desc
+                }
 
     return False, {}
 
