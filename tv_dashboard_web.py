@@ -5,7 +5,7 @@ Hỗ trợ 3 tiêu chí lọc kỹ thuật mạnh mẽ:
 1. [ĐK 1 (Cũ)]: Tuần (1W) MACD cắt lên Signal Cam.
 2. [ĐK 2 (Mới)]: Tuần MACD > Cam hướng lên, Hist đổi màu | Ngày Hist đổi màu, MACD hướng lên Cam.
 3. [ĐK 3 (Mới thêm)]: Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets:
-                     Tìm cổ phiếu theo Ngày đang ở điểm BREAK RES hoặc điểm RETEST.
+                     Tìm cổ phiếu theo Ngày đang ở điểm BREAK RES hoặc VỀ VÙNG DẤU CHẤM XANH (Hỗ trợ).
 """
 
 import streamlit as st
@@ -75,12 +75,11 @@ def get_hist_color_4c(h, h_prev):
 
 def check_condition_3_break_or_retest(bars):
     """
-    Kiểm tra ĐIỀU KIỆN 3 (Theo nguyên nhân 1 - Chuẩn xác đúng thời điểm của nến breakout):
-    - Cản kháng cự lấy theo Pivot High ngắn hạn gần nhất (left=3, right=1) nhạy bén với các đỉnh vừa tạo.
-    - ĐIỂM BREAK RES: CHỈ lấy đúng phiên nến vừa bứt phá qua cản (Close >= Res và Close[1] < Res),
+    Kiểm tra ĐIỀU KIỆN 3: Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets:
+    - TH1 - ĐIỂM BREAK RES: CHỈ lấy đúng phiên nến vừa bứt phá qua cản (Close >= Res và Close[1] < Res),
       tức là phiên nến hiện tại chính là phiên đầu tiên vượt cản.
-    - ĐIỂM RETEST: Cổ phiếu đã từng bứt phá cản trong vòng 2 - 20 phiên trước và phiên hiện tại
-      lùi về kiểm định (chạm hoặc giữ vững trên cản cũ, nến rút chân/bật tăng).
+    - TH2 - VỀ VÙNG DẤU CHẤM XANH: Cổ phiếu theo Ngày (1D) đang lùi về vùng có dấu chấm xanh của chỉ báo
+      SR Breaks and Resets (đường hỗ trợ Pivot Low - Green Dots) và giữ vững hỗ trợ.
     """
     if not bars or 'c' not in bars:
         return False, {}
@@ -113,6 +112,7 @@ def check_condition_3_break_or_retest(bars):
         elif trend == -1 and c[i] > trail_dn:
             trend = 1
 
+    # Buy/Sell volume ratio trong 10 phiên gần nhất (Order block volume split)
     recent_buy_v = np.sum(v[-10:][c[-10:] >= o[-10:]])
     recent_tot_v = np.sum(v[-10:])
     buy_vol_pct = (recent_buy_v / recent_tot_v * 100) if recent_tot_v > 0 else 50.0
@@ -121,22 +121,32 @@ def check_condition_3_break_or_retest(bars):
     left, right = 3, 1
     active_res = None
     broken_res = None
-    broken_bar = None
     breakout_at_current_bar = False
     last_break_res = None
 
+    active_sup = None
+    sup_bar = None
+
     for i in range(left + right, n):
         pivot_bar = i - right
+        # 1. Pivot High -> Kháng cự (Resistance)
         if h[pivot_bar] == np.max(h[pivot_bar - left : pivot_bar + right + 1]):
             active_res = h[pivot_bar]
             
         if active_res is not None and c[i] >= active_res and c[i-1] < active_res:
             broken_res = active_res
-            broken_bar = i
             last_break_res = active_res
             active_res = None
             if i == n - 1:
                 breakout_at_current_bar = True
+
+        # 2. Pivot Low -> Hỗ trợ (Dấu chấm xanh - Green Dots)
+        if l[pivot_bar] == np.min(l[pivot_bar - left : pivot_bar + right + 1]):
+            active_sup = l[pivot_bar]
+            sup_bar = pivot_bar
+            
+        if active_sup is not None and c[i] < active_sup * 0.97:
+            active_sup = None
 
     curr_c, prev_c = c[-1], c[-2]
     curr_l, prev_l = l[-1], l[-2]
@@ -160,22 +170,22 @@ def check_condition_3_break_or_retest(bars):
             "desc": desc
         }
 
-    # TH2: ĐIỂM RETEST (Đã từng vượt cản trước đó và phiên hiện tại kiểm định thành công)
-    if broken_res is not None and broken_bar is not None and (n - 20 <= broken_bar <= n - 2):
-        retest_touch = (curr_l <= broken_res * 1.025) or (prev_l <= broken_res * 1.025)
-        retest_hold = (curr_c >= broken_res * 0.98)
-        pct = ((curr_c - broken_res) / broken_res) * 100
+    # TH2: VỀ VÙNG DẤU CHẤM XANH CỦA CHỈ BÁO SR BREAKS AND RESETS (Hỗ trợ)
+    if active_sup is not None and sup_bar is not None and (n - 1 - sup_bar <= 30):
+        touch_sup = (curr_l <= active_sup * 1.025) or (prev_l <= active_sup * 1.025)
+        hold_sup = (curr_c >= active_sup * 0.985)
+        pct = ((curr_c - active_sup) / active_sup) * 100
         
-        if retest_touch and retest_hold and (-2.0 <= pct <= 3.5):
-            candle_bounce = (curr_c >= (curr_l + (h[-1] - curr_l) * 0.25)) or (curr_c >= prev_c)
+        if touch_sup and hold_sup and (-1.5 <= pct <= 3.0):
+            candle_bounce = (curr_c >= (curr_l + (h[-1] - curr_l) * 0.15)) or (curr_c >= prev_c)
             if candle_bounce:
-                desc = f"Retest cản {broken_res:.1f} ({pct:+.1f}%), Giữ cản (Vol x{vol_surge:.1f})"
+                desc = f"Về chấm xanh {active_sup:.1f} ({pct:+.1f}%), Giữ hỗ trợ (Vol x{vol_surge:.1f})"
                 return True, {
-                    "type": "Retest",
-                    "tag": "Retest",
-                    "res_level": round(float(broken_res), 2),
+                    "type": "Về Chấm Xanh",
+                    "tag": "Về Chấm Xanh",
+                    "res_level": round(float(active_sup), 2),
                     "pct": round(float(pct), 2),
-                    "timing": "Đang Retest",
+                    "timing": "Về vùng hỗ trợ",
                     "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
                     "buy_vol_pct": round(float(buy_vol_pct), 1),
                     "vol_surge": round(float(vol_surge), 2),
@@ -409,7 +419,7 @@ def fetch_screener_data():
                     "sr_type": sr_ob_type,
                     "is_new": cond_new,
                     "is_old": cond_old,
-                    "Chi tiết ĐK 3 (Break / Retest)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
+                    "Chi tiết ĐK 3 (Break / Về Chấm Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
                     "Xếp hạng kỹ thuật": rec_badge,
                     "Đánh giá MA / Dao động": ma_osc_str,
                     "Xem Biểu đồ TV": tv_url,
@@ -447,9 +457,9 @@ with st.sidebar:
         "🎯 Lọc theo điều kiện:",
         [
             "Tất cả", 
-            "Chỉ ĐK 3 (Break Res HOẶC Retest)",
+            "Chỉ ĐK 3 (Break Res HOẶC Về Chấm Xanh)",
             "Chỉ Điểm Break Res (ĐK 3)",
-            "Chỉ Điểm Retest Cản (ĐK 3)",
+            "Chỉ Về Vùng Dấu Chấm Xanh (ĐK 3)",
             "Chỉ ĐK mới (Tuần MACD > Cam, Ngày hướng lên)", 
             "Chỉ ĐK cũ (Tuần MACD cắt lên Cam)", 
             "Đạt từ 2 ĐK trở lên (Kết hợp)",
@@ -474,7 +484,7 @@ st.markdown(f"""
 <div class="sub-header">
     • <b>[ĐK 1 (Cũ)]:</b> Tuần (1W) MACD Xanh cắt lên Signal Cam.<br>
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
-    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc điểm <b>Retest</b> cản).<br>
+    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>về vùng dấu chấm xanh</b> hỗ trợ).<br>
     • Cập nhật: <b>{datetime.now().strftime("%H:%M:%S - %d/%m/%Y")}</b>
 </div>
 """, unsafe_allow_html=True)
@@ -486,12 +496,12 @@ if df_stocks.empty:
     st.warning("⚠️ Hiện tại không lấy được danh sách hoặc không có mã nào thỏa mãn điều kiện.")
 else:
     # Lọc theo bộ chọn điều kiện sidebar
-    if "Chỉ ĐK 3 (Break Res HOẶC Retest)" in cond_filter_opt:
+    if "Chỉ ĐK 3 (Break Res HOẶC Về Chấm Xanh)" in cond_filter_opt:
         df_stocks = df_stocks[df_stocks["is_sr"] == True]
     elif "Chỉ Điểm Break Res" in cond_filter_opt:
         df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Break Res")]
-    elif "Chỉ Điểm Retest Cản" in cond_filter_opt:
-        df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Retest")]
+    elif "Chỉ Về Vùng Dấu Chấm Xanh" in cond_filter_opt:
+        df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Về Chấm Xanh")]
     elif "Chỉ ĐK mới" in cond_filter_opt:
         df_stocks = df_stocks[df_stocks["is_new"] == True]
     elif "Chỉ ĐK cũ" in cond_filter_opt:
@@ -529,8 +539,8 @@ else:
         br_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Break Res")])
         st.metric("🚀 Break Res (ĐK 3)", f"{br_count} mã")
     with col3:
-        retest_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Retest")])
-        st.metric("🔄 Retest Cản (ĐK 3)", f"{retest_count} mã")
+        green_dot_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Về Chấm Xanh")])
+        st.metric("🟢 Về Chấm Xanh (ĐK 3)", f"{green_dot_count} mã")
     with col4:
         new_count = len(df_stocks[df_stocks["is_new"] == True])
         st.metric("🔵 ĐK Mới", f"{new_count} mã")
@@ -544,7 +554,7 @@ else:
     col_order = [
         "Mã CP",
         "ĐK Lọc",
-        "Chi tiết ĐK 3 (Break / Retest)",
+        "Chi tiết ĐK 3 (Break / Về Chấm Xanh)",
         "Xếp hạng kỹ thuật",
         "Đánh giá MA / Dao động",
         "Xem Biểu đồ TV",
@@ -567,7 +577,7 @@ else:
         column_config={
             "Mã CP": st.column_config.TextColumn("Mã CP", width=75),
             "ĐK Lọc": st.column_config.TextColumn("ĐK Lọc", width=160),
-            "Chi tiết ĐK 3 (Break / Retest)": st.column_config.TextColumn("Chi tiết ĐK 3 (Break / Retest)", width=245),
+            "Chi tiết ĐK 3 (Break / Về Chấm Xanh)": st.column_config.TextColumn("Chi tiết ĐK 3 (Break / Về Chấm Xanh)", width=245),
             "Xếp hạng kỹ thuật": st.column_config.TextColumn("Xếp hạng kỹ thuật", width=125),
             "Đánh giá MA / Dao động": st.column_config.TextColumn("Đánh giá MA / Dao động", width=190),
             "Xem Biểu đồ TV": st.column_config.LinkColumn("TradingView", display_text="📊 Mở TV", width=95),
