@@ -1,5 +1,5 @@
 //@version=5
-indicator("Volume-Trend Order Block & SR Breaks / Support Dots [Antigravity]", overlay=true, max_boxes_count=500, max_labels_count=500)
+indicator("Volume-Trend Order Block & SR Breaks / Green Box Bottom [Antigravity]", overlay=true, max_boxes_count=500, max_labels_count=500)
 
 // ==============================================================================
 // 1. CẤU HÌNH THÔNG SỐ (INPUTS CHUẨN CHARTPRIME)
@@ -15,7 +15,7 @@ pivot_right = input.int(1, title="Số nến Pivot bên phải (Right Bars)", mi
 vol_filter  = input.bool(true, title="Lọc Khối Lượng Bùng Nổ khi Breakout", group=grp_sr)
 vol_mult    = input.float(0.8, title="Tỷ lệ Volume tối thiểu so với SMA20", minval=0.1, group=grp_sr)
 show_boxes  = input.bool(true, title="Hiển thị Hộp Kháng Cự / Hỗ Trợ (SR Boxes)", group=grp_sr)
-show_dots   = input.bool(true, title="Hiển thị Dấu Chấm Xanh Hỗ Trợ (Green Dots)", group=grp_sr)
+show_dots   = input.bool(true, title="Hiển thị Đáy Hộp Xanh (Support Dots)", group=grp_sr)
 
 // ==============================================================================
 // 2. VOLUME-TREND ORDER BLOCK ENGINE (TREND FILTER)
@@ -76,29 +76,29 @@ if not na(pH)
 if not na(res_box) and not na(active_res) and close <= active_res
     box.set_right(res_box, bar_index)
 
-// Khi có Pivot Low mới -> Hỗ trợ (Support Box & Dấu Chấm Xanh)
+// Khi có Pivot Low mới -> Hộp Xanh Hỗ Trợ (Support Box)
 if not na(pL)
     active_sup := low[pivot_right]
     sup_top := math.min(open[pivot_right], close[pivot_right])
-    sup_bar_idx := bar_index - pivot_right
+    sup_bar_idx = bar_index - pivot_right
     if show_boxes
         sup_box := box.new(left=sup_bar_idx, top=sup_top, right=bar_index, bottom=active_sup, 
                            border_color=color.new(color.green, 40), bgcolor=color.new(color.green, 85))
 
-// Kéo dài hộp hỗ trợ sang phải và hủy khi đóng cửa thủng hỗ trợ
+// Kéo dài hộp hỗ trợ sang phải và hủy khi đóng cửa thủng đáy hộp
 if not na(sup_box) and not na(active_sup)
-    if close >= active_sup
+    if close >= active_sup * 0.985
         box.set_right(sup_box, bar_index)
     else
         active_sup := na
         sup_top := na
 
-if not na(active_sup) and close < active_sup
+if not na(active_sup) and close < active_sup * 0.985
     active_sup := na
     sup_top := na
 
-// VẼ DẢI DẤU CHẤM XANH HỖ TRỢ (GREEN DOTS)
-plot(show_dots ? active_sup : na, title="Dấu Chấm Xanh Hỗ Trợ (Support Dots)", 
+// VẼ ĐƯỜNG ĐÁY HỘP XANH HỖ TRỢ
+plot(show_dots ? active_sup : na, title="Đáy Hộp Xanh Hỗ Trợ", 
      color=color.green, style=plot.style_circles, linewidth=2)
 
 // Khối lượng trung bình
@@ -106,7 +106,7 @@ vol_sma20 = ta.sma(volume, 20)
 vol_ok = not vol_filter or (volume >= vol_sma20 * vol_mult or volume > volume[1])
 
 // ==============================================================================
-// 4. ĐIỀU KIỆN TÍN HIỆU: ĐIỂM BREAK RES VÀ VỀ VÙNG CHẤM XANH
+// 4. ĐIỀU KIỆN TÍN HIỆU: BREAK RES VÀ GẦN ĐÁY HỘP XANH HƯỚNG LÊN
 // ==============================================================================
 // 1. Tín hiệu Break Res (Bứt phá kháng cự)
 break_res = not na(active_res) and ta.crossover(close, active_res) and vol_ok
@@ -121,15 +121,18 @@ if break_res
         box.set_right(res_box, bar_index)
     active_res := na // Reset sau khi bứt phá
 
-// 2. Tín hiệu Về Vùng Dấu Chấm Xanh (Kiểm định và giữ vững hỗ trợ)
-// Yêu cầu: Nến lùi về chạm vùng hỗ trợ nhưng giá thấp nhất KHÔNG bị thủng đáy cũ (low >= active_sup * 0.992)
-sup_touch = not na(active_sup) and (low <= math.max(sup_top, active_sup * 1.02))
-sup_hold = not na(active_sup) and (low >= active_sup * 0.992) and (close >= active_sup)
-sup_zone = sup_touch and sup_hold and ((close - active_sup) / active_sup >= 0.0) and ((close - active_sup) / active_sup <= 0.025)
-sup_bounce = sup_zone and (close >= low + (high - low) * 0.2 or close >= close[1])
+// 2. Tín hiệu Gần Đáy Hộp Xanh có xu hướng đi lên
+touch_box = not na(active_sup) and (low <= math.max(sup_top, active_sup * 1.025) or low[1] <= math.max(sup_top, active_sup * 1.025))
+near_bottom = touch_box and (close >= active_sup) and ((close - active_sup) / active_sup <= 0.03)
+
+lower_wick = close - low
+candle_range = high - low
+is_hammer = (candle_range > 0) and (lower_wick / candle_range >= 0.35) and (close >= open)
+is_green = (close >= open) and (close >= close[1])
+is_bounce_up = near_bottom and (close > close[1] or is_hammer or is_green)
 
 var int last_sup_label_bar = na
-sup_signal = sup_bounce and (na(last_sup_label_bar) or bar_index - last_sup_label_bar > 2)
+sup_signal = is_bounce_up and (na(last_sup_label_bar) or bar_index - last_sup_label_bar > 2)
 
 // ==============================================================================
 // 5. HIỂN THỊ NHÃN TRÊN ĐỒ THỊ
@@ -144,12 +147,11 @@ else if break_res
               style=label.style_label_down, color=color.new(color.teal, 20), textcolor=color.white, 
               size=size.tiny)
 
-// Nhãn Về Vùng Dấu Chấm Xanh
+// Nhãn Bật Đáy Hộp Xanh
 if sup_signal
-    last_sup_label_bar := bar_index
-    label.new(bar_index, low, text="🟢 Về Chấm Xanh\n(" + str.tostring(close, "#.##") + ")", 
+    label.new(bar_index, low, text="🟢 Bật Đáy Hộp Xanh\n(" + str.tostring(close, "#.##") + ")", 
               style=label.style_label_up, color=color.new(color.teal, 0), textcolor=color.white, 
-              size=size.small, tooltip="Giá lùi về vùng có dấu chấm xanh (hỗ trợ) và giữ vững!")
+              size=size.small, tooltip="Giá gần đáy hộp xanh hỗ trợ và có xu hướng bật tăng đi lên!")
 
 // ==============================================================================
 // 6. CẢNH BÁO (ALERTS)
@@ -157,5 +159,5 @@ if sup_signal
 alertcondition(break_res_confirmed, title="Điểm Break Res (Hội tụ Trend OB)", 
                message="[TÍN HIỆU MUA] Cổ phiếu {{ticker}} bứt phá kháng cự (Break Res) tại giá {{close}}!")
 
-alertcondition(sup_signal, title="Về Vùng Dấu Chấm Xanh (Hỗ Trợ)", 
-               message="[TÍN HIỆU HỖ TRỢ] Cổ phiếu {{ticker}} lùi về vùng dấu chấm xanh hỗ trợ tại giá {{close}}!")
+alertcondition(sup_signal, title="Gần Đáy Hộp Xanh Đi Lên", 
+               message="[TÍN HIỆU HỖ TRỢ] Cổ phiếu {{ticker}} gần đáy hộp xanh và có xu hướng bật tăng đi lên tại giá {{close}}!")

@@ -78,8 +78,8 @@ def check_condition_3_break_or_retest(bars):
     Kiểm tra ĐIỀU KIỆN 3: Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets:
     - TH1 - ĐIỂM BREAK RES: CHỈ lấy đúng phiên nến vừa bứt phá qua cản (Close >= Res và Close[1] < Res),
       tức là phiên nến hiện tại chính là phiên đầu tiên vượt cản.
-    - TH2 - VỀ VÙNG DẤU CHẤM XANH: Cổ phiếu theo Ngày (1D) đang lùi về vùng có dấu chấm xanh của chỉ báo
-      SR Breaks and Resets (đường hỗ trợ Pivot Low - Green Dots) và giữ vững hỗ trợ.
+    - TH2 - GẦN ĐÁY HỘP XANH CÓ XU HƯỚNG ĐI LÊN: Cổ phiếu theo Ngày (1D) đang ở gần đáy hộp xanh
+      của chỉ báo SR Breaks and Resets (đáy hỗ trợ Pivot Low) và có nến bật tăng/rút chân hướng lên.
     """
     if not bars or 'c' not in bars:
         return False, {}
@@ -141,14 +141,14 @@ def check_condition_3_break_or_retest(bars):
             if i == n - 1:
                 breakout_at_current_bar = True
 
-        # 2. Pivot Low -> Hỗ trợ (Dấu chấm xanh - Green Dots)
+        # 2. Pivot Low -> Đáy Hộp Xanh Hỗ Trợ (Support Box)
         if l[pivot_bar] == np.min(l[pivot_bar - left : pivot_bar + right + 1]):
             active_sup = l[pivot_bar]
             sup_top = min(o[pivot_bar], c[pivot_bar]) if o[pivot_bar] != c[pivot_bar] else active_sup * 1.015
             sup_bar = pivot_bar
             
-        # Nếu nến đóng cửa thủng hỗ trợ -> Hỗ trợ bị gãy/hủy bỏ
-        if active_sup is not None and c[i] < active_sup:
+        # Hộp xanh bị hủy khi giá đóng cửa thủng đáy hộp
+        if active_sup is not None and c[i] < active_sup * 0.985:
             active_sup = None
 
     curr_c, prev_c = c[-1], c[-2]
@@ -173,26 +173,35 @@ def check_condition_3_break_or_retest(bars):
             "desc": desc
         }
 
-    # TH2: VỀ VÙNG DẤU CHẤM XANH CHUẨN CỦA CHỈ BÁO SR BREAKS AND RESETS (Giữ vững hỗ trợ)
+    # TH2: GẦN ĐÁY HỘP XANH & CÓ XU HƯỚNG GIÁ ĐI LÊN
     if active_sup is not None and sup_bar is not None and (2 <= n - 1 - sup_bar <= 25):
-        touch_sup = (curr_l <= max(sup_top, active_sup * 1.02))
-        hold_sup = (curr_l >= active_sup * 0.992) and (curr_c >= active_sup)
-        candle_bounce = (curr_c >= curr_l + (h[-1] - curr_l) * 0.2) or (curr_c >= prev_c)
-        pct = ((curr_c - active_sup) / active_sup) * 100
-        
-        if touch_sup and hold_sup and candle_bounce and (0.0 <= pct <= 2.5):
-            desc = f"Về chấm xanh {active_sup:.1f} ({pct:+.1f}%), Giữ hỗ trợ (Vol x{vol_surge:.1f})"
+        touch_box = (curr_l <= max(sup_top, active_sup * 1.025)) or (prev_l <= max(sup_top, active_sup * 1.025))
+        pct_from_bot = ((curr_c - active_sup) / active_sup) * 100
+        near_bottom = (0.0 <= pct_from_bot <= 3.0) and (curr_c >= active_sup)
+
+        # Xu hướng giá đi lên: nến tăng (Close > Open) hoặc tăng hơn phiên trước hoặc nến rút chân mạnh
+        lower_wick = curr_c - curr_l
+        candle_range = h[-1] - curr_l
+        is_hammer = (candle_range > 0) and (lower_wick / candle_range >= 0.35) and (curr_c >= o[-1])
+        is_green = (curr_c >= o[-1]) and (curr_c >= prev_c)
+        is_bounce_up = (curr_c > prev_c) or is_hammer or is_green
+
+        if touch_box and near_bottom and is_bounce_up:
+            up_type = "Nến xanh tăng" if curr_c > o[-1] else "Rút chân đáy"
+            desc = f"Gần đáy hộp {active_sup:.1f} ({pct_from_bot:+.1f}%), Hướng lên ({up_type}) (Vol x{vol_surge:.1f})"
             return True, {
-                "type": "Về Chấm Xanh",
-                "tag": "Về Chấm Xanh",
+                "type": "Gần Đáy Hộp Xanh",
+                "tag": "Gần Đáy Hộp Xanh",
                 "res_level": round(float(active_sup), 2),
-                "pct": round(float(pct), 2),
-                "timing": "Về vùng hỗ trợ",
+                "pct": round(float(pct_from_bot), 2),
+                "timing": "Bật lên từ đáy hộp",
                 "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
                 "buy_vol_pct": round(float(buy_vol_pct), 1),
                 "vol_surge": round(float(vol_surge), 2),
                 "desc": desc
             }
+
+    return False, {}
 
     return False, {}
 
@@ -421,7 +430,7 @@ def fetch_screener_data():
                     "sr_type": sr_ob_type,
                     "is_new": cond_new,
                     "is_old": cond_old,
-                    "Chi tiết ĐK 3 (Break / Về Chấm Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
+                    "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
                     "Xếp hạng kỹ thuật": rec_badge,
                     "Đánh giá MA / Dao động": ma_osc_str,
                     "Xem Biểu đồ TV": tv_url,
@@ -474,9 +483,9 @@ with st.sidebar:
         "🎯 Lọc theo điều kiện:",
         [
             "Tất cả", 
-            "Chỉ ĐK 3 (Break Res HOẶC Về Chấm Xanh)",
+            "Chỉ ĐK 3 (Break Res HOẶC Gần Đáy Hộp Xanh)",
             "Chỉ Điểm Break Res (ĐK 3)",
-            "Chỉ Về Vùng Dấu Chấm Xanh (ĐK 3)",
+            "Chỉ Gần Đáy Hộp Xanh Hướng Lên (ĐK 3)",
             "Chỉ ĐK mới (Tuần MACD > Cam, Ngày hướng lên)", 
             "Chỉ ĐK cũ (Tuần MACD cắt lên Cam)", 
             "Đạt từ 2 ĐK trở lên (Kết hợp)",
@@ -501,7 +510,7 @@ st.markdown(f"""
 <div class="sub-header">
     • <b>[ĐK 1 (Cũ)]:</b> Tuần (1W) MACD Xanh cắt lên Signal Cam.<br>
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
-    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>về vùng dấu chấm xanh</b> hỗ trợ).<br>
+    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>gần đáy hộp xanh có xu hướng giá đi lên</b>).<br>
     • Cập nhật: <b>{datetime.now().strftime("%H:%M:%S - %d/%m/%Y")}</b>
 </div>
 """, unsafe_allow_html=True)
@@ -513,12 +522,12 @@ if df_stocks.empty:
     st.warning("⚠️ Hiện tại không lấy được danh sách hoặc không có mã nào thỏa mãn điều kiện.")
 else:
     # Lọc theo bộ chọn điều kiện sidebar
-    if "Chỉ ĐK 3 (Break Res HOẶC Về Chấm Xanh)" in cond_filter_opt:
+    if "Chỉ ĐK 3" in cond_filter_opt:
         df_stocks = df_stocks[df_stocks["is_sr"] == True]
     elif "Chỉ Điểm Break Res" in cond_filter_opt:
         df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Break Res")]
-    elif "Chỉ Về Vùng Dấu Chấm Xanh" in cond_filter_opt:
-        df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Về Chấm Xanh")]
+    elif "Chỉ Gần Đáy Hộp Xanh" in cond_filter_opt:
+        df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Gần Đáy Hộp Xanh")]
     elif "Chỉ ĐK mới" in cond_filter_opt:
         df_stocks = df_stocks[df_stocks["is_new"] == True]
     elif "Chỉ ĐK cũ" in cond_filter_opt:
@@ -556,8 +565,8 @@ else:
         br_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Break Res")])
         st.metric("🚀 Break Res (ĐK 3)", f"{br_count} mã")
     with col3:
-        green_dot_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Về Chấm Xanh")])
-        st.metric("🟢 Về Chấm Xanh (ĐK 3)", f"{green_dot_count} mã")
+        box_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Gần Đáy Hộp Xanh")])
+        st.metric("🟢 Đáy Hộp Xanh (ĐK 3)", f"{box_count} mã")
     with col4:
         new_count = len(df_stocks[df_stocks["is_new"] == True])
         st.metric("🔵 ĐK Mới", f"{new_count} mã")
@@ -571,7 +580,7 @@ else:
     col_order = [
         "Mã CP",
         "ĐK Lọc",
-        "Chi tiết ĐK 3 (Break / Về Chấm Xanh)",
+        "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)",
         "Xếp hạng kỹ thuật",
         "Đánh giá MA / Dao động",
         "Xem Biểu đồ TV",
@@ -594,7 +603,7 @@ else:
         column_config={
             "Mã CP": st.column_config.TextColumn("Mã CP", width=75),
             "ĐK Lọc": st.column_config.TextColumn("ĐK Lọc", width=160),
-            "Chi tiết ĐK 3 (Break / Về Chấm Xanh)": st.column_config.TextColumn("Chi tiết ĐK 3 (Break / Về Chấm Xanh)", width=245),
+            "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": st.column_config.TextColumn("Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)", width=245),
             "Xếp hạng kỹ thuật": st.column_config.TextColumn("Xếp hạng kỹ thuật", width=125),
             "Đánh giá MA / Dao động": st.column_config.TextColumn("Đánh giá MA / Dao động", width=190),
             "Xem Biểu đồ TV": st.column_config.LinkColumn("TradingView", display_text="📊 Mở TV", width=95),
