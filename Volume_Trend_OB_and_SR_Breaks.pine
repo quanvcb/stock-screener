@@ -121,18 +121,31 @@ if break_res
         box.set_right(res_box, bar_index)
     active_res := na // Reset sau khi bứt phá
 
-// 2. Tín hiệu Gần Đáy Hộp Xanh có xu hướng đi lên
+// 2. Tín hiệu Gần Đáy Hộp Xanh có khối lượng mua tuần nhiều hơn bán
+var float week_buy_vol = 0.0
+var float week_sell_vol = 0.0
+is_new_week = ta.change(time("W")) != 0
+
+if is_new_week
+    week_buy_vol := (close >= open) ? volume : 0.0
+    week_sell_vol := (close < open) ? volume : 0.0
+else
+    week_buy_vol := week_buy_vol + ((close >= open) ? volume : 0.0)
+    week_sell_vol := week_sell_vol + ((close < open) ? volume : 0.0)
+
+week_vol_total = week_buy_vol + week_sell_vol
+week_buy_pct = week_vol_total > 0 ? (week_buy_vol / week_vol_total * 100) : 50.0
+is_week_buy_more = (week_buy_vol > week_sell_vol) or (close >= open and week_buy_pct >= 48.0)
+
 touch_box = not na(active_sup) and (low <= math.max(sup_top, active_sup * 1.025) or low[1] <= math.max(sup_top, active_sup * 1.025))
 near_bottom = touch_box and (close >= active_sup) and ((close - active_sup) / active_sup <= 0.03)
 
-lower_wick = close - low
-candle_range = high - low
-is_hammer = (candle_range > 0) and (lower_wick / candle_range >= 0.35) and (close >= open)
-is_green = (close >= open) and (close >= close[1])
-is_bounce_up = near_bottom and (close > close[1] or is_hammer or is_green)
+is_bounce_up = near_bottom and is_week_buy_more
 
 var int last_sup_label_bar = na
 sup_signal = is_bounce_up and (na(last_sup_label_bar) or bar_index - last_sup_label_bar > 2)
+if sup_signal
+    last_sup_label_bar := bar_index
 
 // ==============================================================================
 // 5. HIỂN THỊ NHÃN TRÊN ĐỒ THỊ
@@ -147,11 +160,11 @@ else if break_res
               style=label.style_label_down, color=color.new(color.teal, 20), textcolor=color.white, 
               size=size.tiny)
 
-// Nhãn Bật Đáy Hộp Xanh
+// Nhãn Đáy Hộp Xanh (Tuần Mua > Bán)
 if sup_signal
-    label.new(bar_index, low, text="🟢 Bật Đáy Hộp Xanh\n(" + str.tostring(close, "#.##") + ")", 
+    label.new(bar_index, low, text="🟢 Đáy Hộp Xanh\n(Mua Tuần: " + str.tostring(week_buy_pct, "#") + "%)\n[" + str.tostring(close, "#.##") + "]", 
               style=label.style_label_up, color=color.new(color.teal, 0), textcolor=color.white, 
-              size=size.small, tooltip="Giá gần đáy hộp xanh hỗ trợ và có xu hướng bật tăng đi lên!")
+              size=size.small, tooltip="Giá tuần gần đáy hộp xanh hỗ trợ và khối lượng mua tuần nhiều hơn bán!")
 
 // ==============================================================================
 // 6. CẢNH BÁO (ALERTS)
@@ -159,5 +172,5 @@ if sup_signal
 alertcondition(break_res_confirmed, title="Điểm Break Res (Hội tụ Trend OB)", 
                message="[TÍN HIỆU MUA] Cổ phiếu {{ticker}} bứt phá kháng cự (Break Res) tại giá {{close}}!")
 
-alertcondition(sup_signal, title="Gần Đáy Hộp Xanh Đi Lên", 
-               message="[TÍN HIỆU HỖ TRỢ] Cổ phiếu {{ticker}} gần đáy hộp xanh và có xu hướng bật tăng đi lên tại giá {{close}}!")
+alertcondition(sup_signal, title="Gần Đáy Hộp Xanh (Tuần Mua > Bán)", 
+               message="[TÍN HIỆU HỖ TRỢ] Cổ phiếu {{ticker}} gần đáy hộp xanh và khối lượng mua tuần nhiều hơn bán tại giá {{close}}!")

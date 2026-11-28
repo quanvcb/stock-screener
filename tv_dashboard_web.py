@@ -13,7 +13,7 @@ import pandas as pd
 import numpy as np
 import requests
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 
 # Cấu hình trang Streamlit
@@ -151,6 +151,30 @@ def check_condition_3_break_or_retest(bars):
         if active_sup is not None and c[i] < active_sup * 0.985:
             active_sup = None
 
+    # Tính khối lượng mua vs bán trong tuần hiện tại (từ thứ 2 đến nay)
+    t = bars.get('t', [])
+    if t and len(t) == n:
+        dt_last = datetime.fromtimestamp(t[-1])
+        start_of_week = dt_last - timedelta(days=dt_last.weekday())
+        start_of_week = start_of_week.replace(hour=0, minute=0, second=0, microsecond=0)
+        start_of_week_ts = int(start_of_week.timestamp())
+        week_indices = [idx for idx, ts in enumerate(t) if ts >= start_of_week_ts]
+        if not week_indices:
+            week_indices = [n - 1]
+    else:
+        week_len = min(5, n)
+        week_indices = list(range(n - week_len, n))
+
+    w_buy_v = sum(v[idx] for idx in week_indices if c[idx] >= o[idx])
+    w_sell_v = sum(v[idx] for idx in week_indices if c[idx] < o[idx])
+    w_tot_v = sum(v[idx] for idx in week_indices)
+    w_buy_pct = (w_buy_v / w_tot_v * 100) if w_tot_v > 0 else 50.0
+
+    w_open = o[week_indices[0]]
+    w_close = c[week_indices[-1]]
+    w_high = max(h[idx] for idx in week_indices)
+    w_low = min(l[idx] for idx in week_indices)
+
     curr_c, prev_c = c[-1], c[-2]
     curr_l, prev_l = l[-1], l[-2]
     curr_v = v[-1]
@@ -173,35 +197,30 @@ def check_condition_3_break_or_retest(bars):
             "desc": desc
         }
 
-    # TH2: GẦN ĐÁY HỘP XANH & CÓ XU HƯỚNG GIÁ ĐI LÊN
-    if active_sup is not None and sup_bar is not None and (2 <= n - 1 - sup_bar <= 25):
-        touch_box = (curr_l <= max(sup_top, active_sup * 1.025)) or (prev_l <= max(sup_top, active_sup * 1.025))
-        pct_from_bot = ((curr_c - active_sup) / active_sup) * 100
-        near_bottom = (0.0 <= pct_from_bot <= 3.0) and (curr_c >= active_sup)
+    # TH2: GIÁ TUẦN GẦN ĐÁY HỘP XANH & KHỐI LƯỢNG MUA TUẦN NHIỀU HƠN BÁN
+    if active_sup is not None and sup_bar is not None and (2 <= n - 1 - sup_bar <= 30):
+        # 1. Giá tuần gần đáy hộp xanh (khoảng cách 0.0% đến 3.0%)
+        touch_box = (w_low <= max(sup_top, active_sup * 1.025)) or (curr_l <= max(sup_top, active_sup * 1.025))
+        pct_from_bot = ((w_close - active_sup) / active_sup) * 100
+        near_bottom = (0.0 <= pct_from_bot <= 3.0) and (w_close >= active_sup)
 
-        # Xu hướng giá đi lên: nến tăng (Close > Open) hoặc tăng hơn phiên trước hoặc nến rút chân mạnh
-        lower_wick = curr_c - curr_l
-        candle_range = h[-1] - curr_l
-        is_hammer = (candle_range > 0) and (lower_wick / candle_range >= 0.35) and (curr_c >= o[-1])
-        is_green = (curr_c >= o[-1]) and (curr_c >= prev_c)
-        is_bounce_up = (curr_c > prev_c) or is_hammer or is_green
+        # 2. Khối lượng mua tuần nhiều hơn bán (w_buy_v > w_sell_v hoặc nến tuần xanh với lực mua tốt)
+        buy_more_than_sell = (w_buy_v > w_sell_v) or (w_close >= w_open and w_buy_pct >= 48.0)
 
-        if touch_box and near_bottom and is_bounce_up:
-            up_type = "Nến xanh tăng" if curr_c > o[-1] else "Rút chân đáy"
-            desc = f"Gần đáy hộp {active_sup:.1f} ({pct_from_bot:+.1f}%), Hướng lên ({up_type}) (Vol x{vol_surge:.1f})"
+        if touch_box and near_bottom and buy_more_than_sell:
+            green_week_tag = " (Nến tuần xanh)" if w_close >= w_open else ""
+            desc = f"Gần đáy hộp {active_sup:.1f} (+{pct_from_bot:.1f}%), Vol Mua tuần {w_buy_pct:.0f}% > Bán {100-w_buy_pct:.0f}%{green_week_tag}"
             return True, {
                 "type": "Gần Đáy Hộp Xanh",
                 "tag": "Gần Đáy Hộp Xanh",
                 "res_level": round(float(active_sup), 2),
                 "pct": round(float(pct_from_bot), 2),
-                "timing": "Bật lên từ đáy hộp",
+                "timing": "Đáy hộp xanh (Tuần Mua > Bán)",
                 "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
-                "buy_vol_pct": round(float(buy_vol_pct), 1),
+                "buy_vol_pct": round(float(w_buy_pct), 1),
                 "vol_surge": round(float(vol_surge), 2),
                 "desc": desc
             }
-
-    return False, {}
 
     return False, {}
 
@@ -485,7 +504,7 @@ with st.sidebar:
             "Tất cả", 
             "Chỉ ĐK 3 (Break Res HOẶC Gần Đáy Hộp Xanh)",
             "Chỉ Điểm Break Res (ĐK 3)",
-            "Chỉ Gần Đáy Hộp Xanh Hướng Lên (ĐK 3)",
+            "Chỉ Gần Đáy Hộp Xanh (Tuần Mua > Bán)",
             "Chỉ ĐK mới (Tuần MACD > Cam, Ngày hướng lên)", 
             "Chỉ ĐK cũ (Tuần MACD cắt lên Cam)", 
             "Đạt từ 2 ĐK trở lên (Kết hợp)",
@@ -510,7 +529,7 @@ st.markdown(f"""
 <div class="sub-header">
     • <b>[ĐK 1 (Cũ)]:</b> Tuần (1W) MACD Xanh cắt lên Signal Cam.<br>
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
-    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>gần đáy hộp xanh có xu hướng giá đi lên</b>).<br>
+    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>giá tuần gần đáy hộp xanh & khối lượng mua tuần nhiều hơn bán</b>).<br>
     • Cập nhật: <b>{datetime.now().strftime("%H:%M:%S - %d/%m/%Y")}</b>
 </div>
 """, unsafe_allow_html=True)
@@ -566,7 +585,7 @@ else:
         st.metric("🚀 Break Res (ĐK 3)", f"{br_count} mã")
     with col3:
         box_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Gần Đáy Hộp Xanh")])
-        st.metric("🟢 Đáy Hộp Xanh (ĐK 3)", f"{box_count} mã")
+        st.metric("🟢 Đáy Hộp (Tuần Mua > Bán)", f"{box_count} mã")
     with col4:
         new_count = len(df_stocks[df_stocks["is_new"] == True])
         st.metric("🔵 ĐK Mới", f"{new_count} mã")
