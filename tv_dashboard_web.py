@@ -151,29 +151,57 @@ def check_condition_3_break_or_retest(bars):
         if active_sup is not None and c[i] < active_sup * 0.985:
             active_sup = None
 
-    # Tính khối lượng mua vs bán trong tuần hiện tại (từ thứ 2 đến nay)
+    # TÍNH TOÁN DỮ LIỆU NẾN TUẦN (1W) & HỘP XANH CHUẨN XÁC TRÊN KHUNG TUẦN (CÁCH 1)
     t = bars.get('t', [])
-    if t and len(t) == n:
-        dt_last = datetime.fromtimestamp(t[-1])
-        start_of_week = dt_last - timedelta(days=dt_last.weekday())
-        start_of_week = start_of_week.replace(hour=0, minute=0, second=0, microsecond=0)
-        start_of_week_ts = int(start_of_week.timestamp())
-        week_indices = [idx for idx, ts in enumerate(t) if ts >= start_of_week_ts]
-        if not week_indices:
-            week_indices = [n - 1]
-    else:
-        week_len = min(5, n)
-        week_indices = list(range(n - week_len, n))
+    w_sup = None
+    w_sup_top = None
+    w_sup_bar = None
+    w_res = None
+    curr_w_c = c[-1]
+    curr_w_o = o[-1]
+    w_buy_pct = 50.0
+    n_w = 0
 
-    w_buy_v = sum(v[idx] for idx in week_indices if c[idx] >= o[idx])
-    w_sell_v = sum(v[idx] for idx in week_indices if c[idx] < o[idx])
-    w_tot_v = sum(v[idx] for idx in week_indices)
-    w_buy_pct = (w_buy_v / w_tot_v * 100) if w_tot_v > 0 else 50.0
-
-    w_open = o[week_indices[0]]
-    w_close = c[week_indices[-1]]
-    w_high = max(h[idx] for idx in week_indices)
-    w_low = min(l[idx] for idx in week_indices)
+    if t and len(t) == n and n >= 35:
+        try:
+            df_d = pd.DataFrame({'c': c, 'h': h, 'l': l, 'o': o, 'v': v, 't': pd.to_datetime(t, unit='s')}).set_index('t')
+            df_w = df_d.resample('W-FRI').agg({'o':'first','h':'max','l':'min','c':'last','v':'sum'}).dropna()
+            c_w, h_w, l_w, o_w, v_w = df_w['c'].values, df_w['h'].values, df_w['l'].values, df_w['o'].values, df_w['v'].values
+            n_w = len(c_w)
+            
+            if n_w >= 10:
+                curr_w_c = c_w[-1]
+                curr_w_o = o_w[-1]
+                left_w, right_w = 4, 1
+                for idx_w in range(left_w + right_w, n_w):
+                    p_w = idx_w - right_w
+                    # Pivot Low Tuần -> Hộp Xanh Hỗ Trợ Tuần (Chuẩn 100% trên nến tuần)
+                    if l_w[p_w] == np.min(l_w[p_w - left_w : p_w + right_w + 1]):
+                        w_sup = l_w[p_w]
+                        w_sup_top = min(o_w[p_w], c_w[p_w])
+                        w_sup_bar = p_w
+                    if w_sup and c_w[idx_w] < w_sup * 0.985:
+                        w_sup = None
+                        w_sup_top = None
+                    # Pivot High Tuần -> Hộp Đỏ Kháng Cự Tuần
+                    if h_w[p_w] == np.max(h_w[p_w - left_w : p_w + right_w + 1]):
+                        w_res = h_w[p_w]
+                    if w_res and c_w[idx_w] >= w_res:
+                        w_res = None
+            
+            # Tính khối lượng mua vs bán trong tuần
+            dt_last = datetime.fromtimestamp(t[-1])
+            start_of_week = dt_last - timedelta(days=dt_last.weekday())
+            start_of_week = start_of_week.replace(hour=0, minute=0, second=0, microsecond=0)
+            start_of_week_ts = int(start_of_week.timestamp())
+            week_indices = [idx for idx, ts in enumerate(t) if ts >= start_of_week_ts]
+            if not week_indices: week_indices = [n - 1]
+            w_buy_v = sum(v[idx] for idx in week_indices if c[idx] >= o[idx])
+            w_sell_v = sum(v[idx] for idx in week_indices if c[idx] < o[idx])
+            w_tot_v = sum(v[idx] for idx in week_indices)
+            w_buy_pct = (w_buy_v / w_tot_v * 100) if w_tot_v > 0 else 50.0
+        except Exception:
+            pass
 
     curr_c, prev_c = c[-1], c[-2]
     curr_l, prev_l = l[-1], l[-2]
@@ -197,55 +225,34 @@ def check_condition_3_break_or_retest(bars):
             "desc": desc
         }
 
-    # TH2: GIÁ TUẦN GẦN ĐÁY HỘP XANH & KHỐI LƯỢNG MUA TUẦN NHIỀU HƠN BÁN
-    if active_sup is not None and sup_bar is not None and (2 <= n - 1 - sup_bar <= 30):
-        # 1. Giá tuần gần đáy hộp xanh (khoảng cách 0.0% đến 3.0%)
-        touch_box = (w_low <= max(sup_top, active_sup * 1.025)) or (curr_l <= max(sup_top, active_sup * 1.025))
-        pct_from_bot = ((w_close - active_sup) / active_sup) * 100
-        near_bottom = (0.0 <= pct_from_bot <= 3.0) and (w_close >= active_sup)
+    # TH2: CÁCH 1 - GIÁ TUẦN GẦN ĐÁY HỘP XANH TUẦN (100% CÓ HỘP XANH DƯỚI NẾN TUẦN)
+    if w_sup is not None and w_sup_bar is not None and (1 <= n_w - 1 - w_sup_bar <= 25):
+        # 1. Giá tuần gần đáy hộp xanh tuần (khoảng cách 0.0% đến 3.5%)
+        pct_from_bot = ((curr_w_c - w_sup) / w_sup) * 100
+        near_bottom = (0.0 <= pct_from_bot <= 3.5) and (curr_w_c >= w_sup)
 
-        # 2. Bắt buộc nến tuần phải là NẾN XANH / TĂNG (w_close >= w_open) VÀ Khối lượng mua tuần nhiều hơn bán
-        is_green_week = (w_close >= w_open)
-        buy_more_than_sell = is_green_week and (w_buy_v >= w_sell_v or w_buy_pct >= 48.0)
+        # 2. Bắt buộc nến tuần phải là NẾN XANH / TĂNG (curr_w_c >= curr_w_o)
+        is_green_week = (curr_w_c >= curr_w_o)
 
-        # 3. LOẠI TRỪ CỔ PHIẾU GẦN HỘP ĐỎ (KHÁNG CỰ) HƠN HỘP XANH:
-        # Tránh các cổ phiếu đang áp sát cản trên đầu (khoảng cách cản đỏ <= 3.0% hoặc gần cản đỏ hơn đáy hỗ trợ)
+        # 3. Khối lượng mua tuần nhiều hơn bán (w_buy_pct >= 45%)
+        buy_more_than_sell = is_green_week and (w_buy_pct >= 45.0)
+
+        # 4. Loại trừ nếu gần Hộp Đỏ Kháng Cự Tuần
         is_blocked_by_res = False
-        if active_res is not None and active_res > w_close:
-            dist_to_res_pct = (active_res - w_close) / active_res * 100
-            if dist_to_res_pct <= 3.0 or (abs(w_close - active_res) < abs(w_close - active_sup)):
+        if w_res is not None:
+            if abs(curr_w_c - w_res) <= abs(curr_w_c - w_sup):
+                is_blocked_by_res = True
+            elif (w_res - curr_w_c) / w_res * 100 <= 3.0:
                 is_blocked_by_res = True
 
-        # Kiểm tra thêm tương quan Hộp Đỏ / Hộp Xanh trên khung Tuần (1W)
-        if not is_blocked_by_res and t and len(t) == n and n >= 35:
-            try:
-                df_d = pd.DataFrame({'c': c, 'h': h, 'l': l, 'o': o, 't': pd.to_datetime(t, unit='s')}).set_index('t')
-                df_w = df_d.resample('W-FRI').agg({'o':'first','h':'max','l':'min','c':'last'}).dropna()
-                c_w, h_w, l_w = df_w['c'].values, df_w['h'].values, df_w['l'].values
-                n_w = len(c_w)
-                w_res, w_sup = None, None
-                for idx_w in range(5, n_w):
-                    p_w = idx_w - 1
-                    if h_w[p_w] == np.max(h_w[p_w-4:p_w+2]): w_res = h_w[p_w]
-                    if w_res and c_w[idx_w] >= w_res: w_res = None
-                    if l_w[p_w] == np.min(l_w[p_w-4:p_w+2]): w_sup = l_w[p_w]
-                    if w_sup and c_w[idx_w] < w_sup * 0.985: w_sup = None
-                if w_res and w_sup and abs(w_close - w_res) < abs(w_close - w_sup):
-                    is_blocked_by_res = True
-                elif w_res and (w_res - w_close) / w_res * 100 <= 3.5:
-                    is_blocked_by_res = True
-            except Exception:
-                pass
-
-        if touch_box and near_bottom and buy_more_than_sell and not is_blocked_by_res:
-            green_week_tag = " (Nến tuần xanh)" if w_close >= w_open else ""
-            desc = f"Gần đáy hộp {active_sup:.1f} (+{pct_from_bot:.1f}%), Vol Mua tuần {w_buy_pct:.0f}% > Bán {100-w_buy_pct:.0f}%{green_week_tag}"
+        if near_bottom and buy_more_than_sell and not is_blocked_by_res:
+            desc = f"Hộp xanh tuần {w_sup:.1f} (+{pct_from_bot:.1f}%), Nến tuần xanh (Vol Mua {w_buy_pct:.0f}% > Bán {100-w_buy_pct:.0f}%)"
             return True, {
-                "type": "Gần Đáy Hộp Xanh",
-                "tag": "Gần Đáy Hộp Xanh",
-                "res_level": round(float(active_sup), 2),
+                "type": "Gần Đáy Hộp Xanh Tuần",
+                "tag": "Gần Đáy Hộp Xanh Tuần",
+                "res_level": round(float(w_sup), 2),
                 "pct": round(float(pct_from_bot), 2),
-                "timing": "Đáy hộp xanh (Tuần Mua > Bán)",
+                "timing": "Đáy hộp xanh Tuần",
                 "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
                 "buy_vol_pct": round(float(w_buy_pct), 1),
                 "vol_surge": round(float(vol_surge), 2),
@@ -532,9 +539,9 @@ with st.sidebar:
         "🎯 Lọc theo điều kiện:",
         [
             "Tất cả", 
-            "Chỉ ĐK 3 (Break Res HOẶC Gần Đáy Hộp Xanh)",
+            "Chỉ ĐK 3 (Break Res HOẶC Đáy Hộp Xanh Tuần)",
             "Chỉ Điểm Break Res (ĐK 3)",
-            "Chỉ Gần Đáy Hộp Xanh (Tuần Mua > Bán)",
+            "Chỉ Đáy Hộp Xanh Tuần (100% Khung Tuần)",
             "Chỉ ĐK mới (Tuần MACD > Cam, Ngày hướng lên)", 
             "Chỉ ĐK cũ (Tuần MACD cắt lên Cam)", 
             "Đạt từ 2 ĐK trở lên (Kết hợp)",
@@ -559,7 +566,7 @@ st.markdown(f"""
 <div class="sub-header">
     • <b>[ĐK 1 (Cũ)]:</b> Tuần (1W) MACD Xanh cắt lên Signal Cam.<br>
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
-    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>giá tuần gần đáy hộp xanh & khối lượng mua tuần nhiều hơn bán</b>).<br>
+    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>100% có Hộp Xanh xuất hiện trực tiếp dưới nến tuần & Nến tuần xanh</b>).<br>
     • Cập nhật: <b>{datetime.now().strftime("%H:%M:%S - %d/%m/%Y")}</b>
 </div>
 """, unsafe_allow_html=True)
@@ -575,8 +582,8 @@ else:
         df_stocks = df_stocks[df_stocks["is_sr"] == True]
     elif "Chỉ Điểm Break Res" in cond_filter_opt:
         df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Break Res")]
-    elif "Chỉ Gần Đáy Hộp Xanh" in cond_filter_opt:
-        df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Gần Đáy Hộp Xanh")]
+    elif "Chỉ Đáy Hộp Xanh Tuần" in cond_filter_opt:
+        df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"].str.contains("Gần Đáy Hộp Xanh"))]
     elif "Chỉ ĐK mới" in cond_filter_opt:
         df_stocks = df_stocks[df_stocks["is_new"] == True]
     elif "Chỉ ĐK cũ" in cond_filter_opt:
@@ -614,8 +621,8 @@ else:
         br_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Break Res")])
         st.metric("🚀 Break Res (ĐK 3)", f"{br_count} mã")
     with col3:
-        box_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Gần Đáy Hộp Xanh")])
-        st.metric("🟢 Đáy Hộp (Tuần Mua > Bán)", f"{box_count} mã")
+        box_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"].str.contains("Gần Đáy Hộp Xanh"))])
+        st.metric("🟢 Đáy Hộp Xanh Tuần (ĐK 3)", f"{box_count} mã")
     with col4:
         new_count = len(df_stocks[df_stocks["is_new"] == True])
         st.metric("🔵 ĐK Mới", f"{new_count} mã")
