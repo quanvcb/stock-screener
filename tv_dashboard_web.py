@@ -346,7 +346,11 @@ def fetch_screener_data():
             "RSI",                      # 20: RSI
             "Recommend.All",            # 21: Xếp hạng kỹ thuật tổng hợp
             "Recommend.MA",             # 22: Đánh giá MA
-            "Recommend.Other"           # 23: Đánh giá Dao động
+            "Recommend.Other",          # 23: Đánh giá Dao động
+            "open|1M",                  # 24: Giá mở cửa Tháng (1M)
+            "close|1M",                 # 25: Giá đóng cửa Tháng (1M)
+            "change|1M",                # 26: % Thay đổi Tháng (1M)
+            "Recommend.All|1M"          # 27: Đánh giá Kỹ thuật Tháng (1M)
         ],
         "range": [0, 500]
     }
@@ -366,7 +370,7 @@ def fetch_screener_data():
             records = []
             for item in items:
                 d = item.get("d", [])
-                if len(d) < 24:
+                if len(d) < 28:
                     continue
 
                 sym = d[0]
@@ -374,6 +378,22 @@ def fetch_screener_data():
                 close = d[2]
                 change = round(d[3], 2) if d[3] is not None else 0.0
                 vol = int(d[4]) if d[4] is not None else 0
+
+                o_m, c_m, chg_m, rec_m = d[24], d[25], d[26], d[27]
+
+                # 0. ĐIỀU KIỆN CHUNG: NẾN THÁNG PHẢI LÀ NẾN MUA (Nến xanh / Tăng điểm)
+                is_month_buy = False
+                if o_m is not None and c_m is not None:
+                    is_month_buy = (c_m >= o_m) or (chg_m is not None and chg_m >= 0) or (rec_m is not None and rec_m >= 0.1)
+                elif chg_m is not None:
+                    is_month_buy = (chg_m >= 0) or (rec_m is not None and rec_m >= 0.1)
+                elif rec_m is not None:
+                    is_month_buy = (rec_m >= 0.1)
+
+                if not is_month_buy:
+                    continue  # Bỏ qua ngay lập tức nếu nến tháng không phải nến mua
+
+                month_candle_desc = f"🟢 Mua ({chg_m:+.1f}%)" if chg_m is not None else "🟢 Mua"
 
                 m_d, s_d, h_d = d[5], d[6], d[7]
                 m_d1, s_d1, h_d1 = d[8], d[9], d[10]
@@ -480,6 +500,7 @@ def fetch_screener_data():
                 records.append({
                     "Mã CP": sym,
                     "ĐK Lọc": filter_cond_badge,
+                    "Nến Tháng": month_candle_desc,
                     "cond_key": filter_cond_key,
                     "cond_rank": cond_rank,
                     "is_sr": cond_sr_ob,
@@ -564,6 +585,7 @@ with st.sidebar:
 st.markdown('<div class="main-header">📈 BỘ LỌC CỔ PHIẾU REALTIME - TRADINGVIEW</div>', unsafe_allow_html=True)
 st.markdown(f"""
 <div class="sub-header">
+    • <b>[ĐIỀU KIỆN CHUNG]:</b> 100% Nến Tháng (1M) phải là <b>Nến Mua (Nến xanh / Tăng điểm)</b>.<br>
     • <b>[ĐK 1 (Cũ)]:</b> Tuần (1W) MACD Xanh cắt lên Signal Cam.<br>
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
     • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>100% có Hộp Xanh xuất hiện trực tiếp dưới nến tuần & Nến tuần xanh</b>).<br>
@@ -636,6 +658,7 @@ else:
     col_order = [
         "Mã CP",
         "ĐK Lọc",
+        "Nến Tháng",
         "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)",
         "Xếp hạng kỹ thuật",
         "Đánh giá MA / Dao động",
@@ -659,6 +682,7 @@ else:
         column_config={
             "Mã CP": st.column_config.TextColumn("Mã CP", width=75),
             "ĐK Lọc": st.column_config.TextColumn("ĐK Lọc", width=160),
+            "Nến Tháng": st.column_config.TextColumn("Nến Tháng", width=110),
             "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": st.column_config.TextColumn("Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)", width=245),
             "Xếp hạng kỹ thuật": st.column_config.TextColumn("Xếp hạng kỹ thuật", width=125),
             "Đánh giá MA / Dao động": st.column_config.TextColumn("Đánh giá MA / Dao động", width=190),

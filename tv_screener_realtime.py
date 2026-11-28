@@ -2,6 +2,7 @@
 CHƯƠNG TRÌNH LỌC CỔ PHIẾU REALTIME TRỰC TIẾP TỪ TRADINGVIEW & DỮ LIỆU THỊ TRƯỜNG
 Tài khoản: quanvcb@gmail.com
 Tiêu chí lọc:
+* ĐIỀU KIỆN CHUNG (Áp dụng cho tất cả): Nến Tháng (1M) bắt buộc phải là NẾN MUA (Nến xanh / Tăng điểm).
 1. ĐIỀU KIỆN 1 (ĐK CŨ):
    - Đồ thị Tuần (1W): Đường xanh (MACD) cắt lên đường cam (Signal).
 2. ĐIỀU KIỆN 2 (ĐK MỚI):
@@ -339,7 +340,11 @@ class TradingViewScreener:
                 "RSI",                      # 20: RSI
                 "Recommend.All",            # 21: Xếp hạng kỹ thuật tổng hợp
                 "Recommend.MA",             # 22: Đánh giá MA
-                "Recommend.Other"           # 23: Đánh giá Dao động
+                "Recommend.Other",          # 23: Đánh giá Dao động
+                "open|1M",                  # 24: Giá mở cửa Tháng (1M)
+                "close|1M",                 # 25: Giá đóng cửa Tháng (1M)
+                "change|1M",                # 26: % Thay đổi Tháng (1M)
+                "Recommend.All|1M"          # 27: Đánh giá Kỹ thuật Tháng (1M)
             ],
             "range": [0, 500]
         }
@@ -365,7 +370,7 @@ class TradingViewScreener:
             records = []
             for item in items:
                 d = item.get("d", [])
-                if len(d) < 24:
+                if len(d) < 28:
                     continue
 
                 symbol = d[0]
@@ -386,6 +391,22 @@ class TradingViewScreener:
                 rec_ma = rating_to_text(d[22])
                 rec_osc = rating_to_text(d[23])
                 ma_osc_desc = f"MA: {rec_ma}, Dao động: {rec_osc}"
+
+                o_m, c_m, chg_m, rec_m = d[24], d[25], d[26], d[27]
+
+                # 0. ĐIỀU KIỆN LỌC CHUNG CHO CẢ 3 TRƯỜNG HỢP: NẾN THÁNG PHẢI LÀ NẾN MUA
+                is_month_buy = False
+                if o_m is not None and c_m is not None:
+                    is_month_buy = (c_m >= o_m) or (chg_m is not None and chg_m >= 0) or (rec_m is not None and rec_m >= 0.1)
+                elif chg_m is not None:
+                    is_month_buy = (chg_m >= 0) or (rec_m is not None and rec_m >= 0.1)
+                elif rec_m is not None:
+                    is_month_buy = (rec_m >= 0.1)
+
+                if not is_month_buy:
+                    continue  # Bỏ qua ngay lập tức nếu nến tháng không phải nến mua
+
+                month_candle_desc = f"🟢 Mua ({chg_m:+.1f}%)" if chg_m is not None else "🟢 Mua"
 
                 # 1. KIỂM TRA ĐIỀU KIỆN 1 (ĐIỀU KIỆN CŨ):
                 cond_old = False
@@ -466,6 +487,7 @@ class TradingViewScreener:
                 records.append({
                     "Mã CP": symbol,
                     "ĐK Lọc": filter_cond_label,
+                    "Nến Tháng": month_candle_desc,
                     "cond_key": filter_cond_key,
                     "cond_rank": cond_rank,
                     "is_sr": cond_sr_ob,
@@ -520,6 +542,7 @@ def main():
     print("=" * 110)
     print("📈 TRADINGVIEW REALTIME STOCK SCREENER - VNINDEX (HOSE)")
     print("🎯 BỘ LỌC ĐA ĐIỀU KIỆN (Tối ưu cho hiển thị Điện thoại & Máy tính)")
+    print("   ★ [ĐIỀU KIỆN CHUNG]: Nến Tháng (1M) bắt buộc phải là NẾN MUA (Nến xanh / Tăng điểm).")
     print("   1. [ĐIỀU KIỆN CŨ]: Tuần (1W) MACD Xanh cắt lên Signal Cam.")
     print("   2. [ĐIỀU KIỆN MỚI]: Tuần (1W) MACD Xanh hướng lên & trên Signal Cam, Histogram đổi màu;")
     print("                        Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.")
@@ -544,6 +567,7 @@ def main():
     show_cols = [
         "Mã CP", 
         "ĐK Lọc",
+        "Nến Tháng",
         "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)",
         "Xếp hạng kỹ thuật", 
         "Giá (VNĐ)", 
