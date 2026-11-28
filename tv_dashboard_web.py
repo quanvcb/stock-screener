@@ -432,7 +432,7 @@ session, auth_status = get_tv_session()
 
 # Sidebar điều khiển
 with st.sidebar:
-    st.image("https://vn.tradingview.com/static/images/logo.svg", width=150)
+    st.image("https://upload.wikimedia.org/wikipedia/commons/e/e4/TradingView_Logo.svg", width=160)
     st.markdown("### ⚙️ Cấu Hình Bộ Lọc")
     st.markdown(f"**Tài khoản:** `{auth_status}`")
     st.markdown(f"**Bố cục biểu đồ:** `Volume-Trend OB & SR Breaks`")
