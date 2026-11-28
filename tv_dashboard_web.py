@@ -438,9 +438,24 @@ def fetch_screener_data():
                     "RSI": rsi,
                     "Tên Doanh Nghiệp": desc
                 })
-            return pd.DataFrame(records)
+            if records:
+                try:
+                    with open("screener_cache.json", "w", encoding="utf-8") as f:
+                        json.dump(records, f, ensure_ascii=False, indent=2)
+                except Exception:
+                    pass
+                return pd.DataFrame(records)
     except Exception as e:
-        st.error(f"Lỗi truy vấn TradingView: {e}")
+        pass
+
+    # Tự động nạp dữ liệu cache dự phòng nếu kết nối mạng từ server đám mây bị nghẽn
+    try:
+        import os
+        if os.path.exists("screener_cache.json"):
+            return pd.read_json("screener_cache.json")
+    except Exception:
+        pass
+
     return pd.DataFrame()
 
 # Khởi tạo Session
@@ -448,7 +463,7 @@ session, auth_status = get_tv_session()
 
 # Sidebar điều khiển
 with st.sidebar:
-    st.image("https://upload.wikimedia.org/wikipedia/commons/e/e4/TradingView_Logo.svg", width=160)
+    st.markdown("## 📊 **TradingView**")
     st.markdown("### ⚙️ Cấu Hình Bộ Lọc")
     st.markdown(f"**Tài khoản:** `{auth_status}`")
     st.markdown(f"**Bố cục biểu đồ:** `Volume-Trend OB & SR Breaks`")
