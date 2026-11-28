@@ -140,7 +140,10 @@ is_week_buy_more = (week_buy_vol > week_sell_vol) or (close >= open and week_buy
 touch_box = not na(active_sup) and (low <= math.max(sup_top, active_sup * 1.025) or low[1] <= math.max(sup_top, active_sup * 1.025))
 near_bottom = touch_box and (close >= active_sup) and ((close - active_sup) / active_sup <= 0.03)
 
-is_bounce_up = near_bottom and is_week_buy_more
+// Loại trừ khi giá quá sát Hộp Đỏ (Kháng cự <= 3%) hoặc gần Hộp Đỏ hơn Hộp Xanh
+is_near_red = not na(active_res) and (active_res > close) and (((active_res - close) / active_res <= 0.03) or (math.abs(close - active_res) < math.abs(close - active_sup)))
+
+is_bounce_up = near_bottom and is_week_buy_more and not is_near_red
 
 var int last_sup_label_bar = na
 sup_signal = is_bounce_up and (na(last_sup_label_bar) or bar_index - last_sup_label_bar > 2)

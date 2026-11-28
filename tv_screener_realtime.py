@@ -182,7 +182,36 @@ def check_condition_3_break_or_retest(bars):
         # 2. Khối lượng mua tuần nhiều hơn bán (w_buy_v > w_sell_v hoặc nến tuần xanh với lực mua tốt)
         buy_more_than_sell = (w_buy_v > w_sell_v) or (w_close >= w_open and w_buy_pct >= 48.0)
 
-        if touch_box and near_bottom and buy_more_than_sell:
+        # 3. LOẠI TRỪ CỔ PHIẾU GẦN HỘP ĐỎ (KHÁNG CỰ) HƠN HỘP XANH:
+        # Tránh các cổ phiếu đang áp sát cản trên đầu (khoảng cách cản đỏ <= 3.0% hoặc gần cản đỏ hơn đáy hỗ trợ)
+        is_blocked_by_res = False
+        if active_res is not None and active_res > w_close:
+            dist_to_res_pct = (active_res - w_close) / active_res * 100
+            if dist_to_res_pct <= 3.0 or (abs(w_close - active_res) < abs(w_close - active_sup)):
+                is_blocked_by_res = True
+
+        # Kiểm tra thêm tương quan Hộp Đỏ / Hộp Xanh trên khung Tuần (1W)
+        if not is_blocked_by_res and t and len(t) == n and n >= 35:
+            try:
+                df_d = pd.DataFrame({'c': c, 'h': h, 'l': l, 'o': o, 't': pd.to_datetime(t, unit='s')}).set_index('t')
+                df_w = df_d.resample('W-FRI').agg({'o':'first','h':'max','l':'min','c':'last'}).dropna()
+                c_w, h_w, l_w = df_w['c'].values, df_w['h'].values, df_w['l'].values
+                n_w = len(c_w)
+                w_res, w_sup = None, None
+                for idx_w in range(5, n_w):
+                    p_w = idx_w - 1
+                    if h_w[p_w] == np.max(h_w[p_w-4:p_w+2]): w_res = h_w[p_w]
+                    if w_res and c_w[idx_w] >= w_res: w_res = None
+                    if l_w[p_w] == np.min(l_w[p_w-4:p_w+2]): w_sup = l_w[p_w]
+                    if w_sup and c_w[idx_w] < w_sup * 0.985: w_sup = None
+                if w_res and w_sup and abs(w_close - w_res) < abs(w_close - w_sup):
+                    is_blocked_by_res = True
+                elif w_res and (w_res - w_close) / w_res * 100 <= 3.5:
+                    is_blocked_by_res = True
+            except Exception:
+                pass
+
+        if touch_box and near_bottom and buy_more_than_sell and not is_blocked_by_res:
             green_week_tag = " (Nến tuần xanh)" if w_close >= w_open else ""
             desc = f"Gần đáy hộp {active_sup:.1f} (+{pct_from_bot:.1f}%), Vol Mua tuần {w_buy_pct:.0f}% > Bán {100-w_buy_pct:.0f}%{green_week_tag}"
             return True, {
