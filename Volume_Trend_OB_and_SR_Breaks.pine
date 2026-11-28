@@ -2,7 +2,7 @@
 indicator("Volume-Trend Order Block & SR Breaks / Support Dots [Antigravity]", overlay=true, max_boxes_count=500, max_labels_count=500)
 
 // ==============================================================================
-// 1. CẤU HÌNH THÔNG SỐ (INPUTS)
+// 1. CẤU HÌNH THÔNG SỐ (INPUTS CHUẨN CHARTPRIME)
 // ==============================================================================
 grp_trend = "1. Volume-Trend Engine (BigBeluga Style)"
 trend_len   = input.int(14, title="Độ dài Trend ATR", minval=1, group=grp_trend)
@@ -10,10 +10,10 @@ trend_mult  = input.float(2.0, title="Hệ số Multiplier Trend", minval=0.5, s
 show_cloud  = input.bool(true, title="Hiển thị Mây Xu Hướng (Trend Cloud)", group=grp_trend)
 
 grp_sr = "2. SR Breaks and Resets (ChartPrime Style)"
-pivot_left  = input.int(3, title="Số nến Pivot bên trái (Left Bars)", minval=1, group=grp_sr)
+pivot_left  = input.int(5, title="Số nến Pivot bên trái (Left Bars)", minval=1, group=grp_sr)
 pivot_right = input.int(1, title="Số nến Pivot bên phải (Right Bars)", minval=1, group=grp_sr)
 vol_filter  = input.bool(true, title="Lọc Khối Lượng Bùng Nổ khi Breakout", group=grp_sr)
-vol_mult    = input.float(0.7, title="Tỷ lệ Volume tối thiểu so với SMA20", minval=0.1, group=grp_sr)
+vol_mult    = input.float(0.8, title="Tỷ lệ Volume tối thiểu so với SMA20", minval=0.1, group=grp_sr)
 show_boxes  = input.bool(true, title="Hiển thị Hộp Kháng Cự / Hỗ Trợ (SR Boxes)", group=grp_sr)
 show_dots   = input.bool(true, title="Hiển thị Dấu Chấm Xanh Hỗ Trợ (Green Dots)", group=grp_sr)
 
@@ -58,6 +58,8 @@ var int broken_res_bar = na
 var box res_box = na
 
 var float active_sup = na
+var float sup_top = na
+var int sup_bar_idx = na
 var box sup_box = na
 
 // Khi có Pivot High mới -> Kháng cự (Resistance Box)
@@ -77,22 +79,23 @@ if not na(res_box) and not na(active_res) and close <= active_res
 // Khi có Pivot Low mới -> Hỗ trợ (Support Box & Dấu Chấm Xanh)
 if not na(pL)
     active_sup := low[pivot_right]
-    sup_bar_idx = bar_index - pivot_right
+    sup_top := math.min(open[pivot_right], close[pivot_right])
+    sup_bar_idx := bar_index - pivot_right
     if show_boxes
-        sup_top = math.min(open[pivot_right], close[pivot_right])
-        sup_bot = active_sup
-        sup_box := box.new(left=sup_bar_idx, top=sup_top, right=bar_index, bottom=sup_bot, 
+        sup_box := box.new(left=sup_bar_idx, top=sup_top, right=bar_index, bottom=active_sup, 
                            border_color=color.new(color.green, 40), bgcolor=color.new(color.green, 85))
 
-// Kéo dài hộp hỗ trợ sang phải và hủy khi thủng sâu
+// Kéo dài hộp hỗ trợ sang phải và hủy khi đóng cửa thủng hỗ trợ
 if not na(sup_box) and not na(active_sup)
-    if close >= active_sup * 0.97
+    if close >= active_sup
         box.set_right(sup_box, bar_index)
     else
         active_sup := na
+        sup_top := na
 
-if not na(active_sup) and close < active_sup * 0.97
+if not na(active_sup) and close < active_sup
     active_sup := na
+    sup_top := na
 
 // VẼ DẢI DẤU CHẤM XANH HỖ TRỢ (GREEN DOTS)
 plot(show_dots ? active_sup : na, title="Dấu Chấm Xanh Hỗ Trợ (Support Dots)", 
@@ -119,9 +122,11 @@ if break_res
     active_res := na // Reset sau khi bứt phá
 
 // 2. Tín hiệu Về Vùng Dấu Chấm Xanh (Kiểm định và giữ vững hỗ trợ)
-sup_touch = not na(active_sup) and (low <= active_sup * 1.025 or low[1] <= active_sup * 1.025) and (close >= active_sup * 0.985)
-sup_zone = sup_touch and ((close - active_sup) / active_sup >= -0.015) and ((close - active_sup) / active_sup <= 0.03)
-sup_bounce = sup_zone and (close >= low + (high - low) * 0.15 or close >= close[1])
+// Yêu cầu: Nến lùi về chạm vùng hỗ trợ nhưng giá thấp nhất KHÔNG bị thủng đáy cũ (low >= active_sup * 0.992)
+sup_touch = not na(active_sup) and (low <= math.max(sup_top, active_sup * 1.02))
+sup_hold = not na(active_sup) and (low >= active_sup * 0.992) and (close >= active_sup)
+sup_zone = sup_touch and sup_hold and ((close - active_sup) / active_sup >= 0.0) and ((close - active_sup) / active_sup <= 0.025)
+sup_bounce = sup_zone and (close >= low + (high - low) * 0.2 or close >= close[1])
 
 var int last_sup_label_bar = na
 sup_signal = sup_bounce and (na(last_sup_label_bar) or bar_index - last_sup_label_bar > 2)

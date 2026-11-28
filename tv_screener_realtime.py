@@ -92,14 +92,15 @@ def check_condition_3_break_or_retest(bars):
     recent_tot_v = np.sum(v[-10:])
     buy_vol_pct = (recent_buy_v / recent_tot_v * 100) if recent_tot_v > 0 else 50.0
 
-    # --- 2. CHỈ BÁO SR BREAKS AND RESETS (Mô hình chính xác theo TradingView) ---
-    left, right = 3, 1
+    # --- 2. CHỈ BÁO SR BREAKS AND RESETS (Mô hình chuẩn ChartPrime) ---
+    left, right = 5, 1
     active_res = None
     broken_res = None
     breakout_at_current_bar = False
     last_break_res = None
 
     active_sup = None
+    sup_top = None
     sup_bar = None
 
     for i in range(left + right, n):
@@ -118,9 +119,11 @@ def check_condition_3_break_or_retest(bars):
         # 2. Pivot Low -> Hỗ trợ (Dấu chấm xanh - Green Dots)
         if l[pivot_bar] == np.min(l[pivot_bar - left : pivot_bar + right + 1]):
             active_sup = l[pivot_bar]
+            sup_top = min(o[pivot_bar], c[pivot_bar]) if o[pivot_bar] != c[pivot_bar] else active_sup * 1.015
             sup_bar = pivot_bar
             
-        if active_sup is not None and c[i] < active_sup * 0.97:
+        # Nếu nến đóng cửa thủng hỗ trợ -> Hỗ trợ bị gãy/hủy bỏ
+        if active_sup is not None and c[i] < active_sup:
             active_sup = None
 
     curr_c, prev_c = c[-1], c[-2]
@@ -145,27 +148,26 @@ def check_condition_3_break_or_retest(bars):
             "desc": desc
         }
 
-    # TH2: VỀ VÙNG DẤU CHẤM XANH CỦA CHỈ BÁO SR BREAKS AND RESETS (Hỗ trợ)
-    if active_sup is not None and sup_bar is not None and (n - 1 - sup_bar <= 30):
-        touch_sup = (curr_l <= active_sup * 1.025) or (prev_l <= active_sup * 1.025)
-        hold_sup = (curr_c >= active_sup * 0.985)
+    # TH2: VỀ VÙNG DẤU CHẤM XANH CHUẨN CỦA CHỈ BÁO SR BREAKS AND RESETS (Giữ vững hỗ trợ)
+    if active_sup is not None and sup_bar is not None and (2 <= n - 1 - sup_bar <= 25):
+        touch_sup = (curr_l <= max(sup_top, active_sup * 1.02))
+        hold_sup = (curr_l >= active_sup * 0.992) and (curr_c >= active_sup)
+        candle_bounce = (curr_c >= curr_l + (h[-1] - curr_l) * 0.2) or (curr_c >= prev_c)
         pct = ((curr_c - active_sup) / active_sup) * 100
         
-        if touch_sup and hold_sup and (-1.5 <= pct <= 3.0):
-            candle_bounce = (curr_c >= (curr_l + (h[-1] - curr_l) * 0.15)) or (curr_c >= prev_c)
-            if candle_bounce:
-                desc = f"Về chấm xanh {active_sup:.1f} ({pct:+.1f}%), Giữ hỗ trợ (Vol x{vol_surge:.1f})"
-                return True, {
-                    "type": "Về Chấm Xanh",
-                    "tag": "Về Chấm Xanh",
-                    "res_level": round(float(active_sup), 2),
-                    "pct": round(float(pct), 2),
-                    "timing": "Về vùng hỗ trợ",
-                    "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
-                    "buy_vol_pct": round(float(buy_vol_pct), 1),
-                    "vol_surge": round(float(vol_surge), 2),
-                    "desc": desc
-                }
+        if touch_sup and hold_sup and candle_bounce and (0.0 <= pct <= 2.5):
+            desc = f"Về chấm xanh {active_sup:.1f} ({pct:+.1f}%), Giữ hỗ trợ (Vol x{vol_surge:.1f})"
+            return True, {
+                "type": "Về Chấm Xanh",
+                "tag": "Về Chấm Xanh",
+                "res_level": round(float(active_sup), 2),
+                "pct": round(float(pct), 2),
+                "timing": "Về vùng hỗ trợ",
+                "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
+                "buy_vol_pct": round(float(buy_vol_pct), 1),
+                "vol_surge": round(float(vol_surge), 2),
+                "desc": desc
+            }
 
     return False, {}
 
