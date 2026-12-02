@@ -256,17 +256,19 @@ def check_condition_3_break_or_retest(bars):
                 "desc": desc
             }
 
-    # TH3: GẦN ĐÁY HỘP XANH + CHẤM XANH TRÊN KHUNG NGÀY (1D)
-    if active_sup is not None and sup_bar is not None and (1 <= n - 1 - sup_bar <= 45):
+    # TH3: GẦN ĐÁY HỘP XANH + CHẤM XANH TRÊN KHUNG NGÀY (1D) & THỎA ĐẦY ĐỦ ĐK CŨ
+    if active_sup is not None and sup_bar is not None and (2 <= n - 1 - sup_bar <= 45):
         pct_from_d_bot = ((curr_c - active_sup) / active_sup) * 100
         near_d_bottom = (0.0 <= pct_from_d_bot <= 3.5) and (curr_c >= active_sup)
+
+        is_green_week = (curr_w_c >= curr_w_o)
         is_green_day = (curr_c >= curr_o)
 
         d_box_buy_v = float(np.sum(v[sup_bar:][c[sup_bar:] >= o[sup_bar:]]))
         d_box_sell_v = float(np.sum(v[sup_bar:][c[sup_bar:] < o[sup_bar:]]))
         d_box_tot_v = d_box_buy_v + d_box_sell_v
         d_box_buy_pct = (d_box_buy_v / d_box_tot_v * 100) if d_box_tot_v > 0 else 50.0
-        d_buy_more_than_sell = is_green_day and (d_box_buy_v > d_box_sell_v)
+        d_buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and (d_box_buy_v > d_box_sell_v)
 
         is_blocked_by_d_res = False
         if active_res is not None and active_res > curr_c:
@@ -274,9 +276,12 @@ def check_condition_3_break_or_retest(bars):
                 is_blocked_by_d_res = True
             elif (active_res - curr_c) / active_res * 100 <= 3.0:
                 is_blocked_by_d_res = True
+        if not is_blocked_by_d_res and w_res is not None and w_res > curr_w_c:
+            if (w_res - curr_w_c) / w_res * 100 <= 3.0:
+                is_blocked_by_d_res = True
 
         if near_d_bottom and d_buy_more_than_sell and not is_blocked_by_d_res:
-            desc = f"Hộp xanh ngày {active_sup:.1f} (+{pct_from_d_bot:.1f}%), Nến ngày xanh, Buy hộp {d_box_buy_pct:.0f}% > Sell {100-d_box_buy_pct:.0f}%"
+            desc = f"Hộp xanh ngày {active_sup:.1f} (+{pct_from_d_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {d_box_buy_pct:.0f}% > Sell {100-d_box_buy_pct:.0f}% (Tuần Mua {w_buy_pct:.0f}%)"
             return True, {
                 "type": "Gần Đáy Hộp Xanh Ngày",
                 "tag": "Gần Đáy Hộp Xanh Ngày",
