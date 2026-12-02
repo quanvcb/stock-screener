@@ -151,6 +151,8 @@ def check_condition_3_break_or_retest(bars):
         # Hộp xanh bị hủy khi giá đóng cửa thủng đáy hộp
         if active_sup is not None and c[i] < active_sup * 0.985:
             active_sup = None
+            sup_top = None
+            sup_bar = None
 
     # TÍNH TOÁN DỮ LIỆU NẾN TUẦN (1W) & HỘP XANH CHUẨN XÁC TRÊN KHUNG TUẦN (CÁCH 1)
     t = bars.get('t', [])
@@ -274,6 +276,39 @@ def check_condition_3_break_or_retest(bars):
                 "timing": "Đáy hộp xanh Tuần",
                 "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
                 "buy_vol_pct": round(float(w_buy_pct), 1),
+                "vol_surge": round(float(vol_surge), 2),
+                "desc": desc
+            }
+
+    # TH3: GẦN ĐÁY HỘP XANH + CHẤM XANH TRÊN KHUNG NGÀY (1D)
+    if active_sup is not None and sup_bar is not None and (1 <= n - 1 - sup_bar <= 45):
+        pct_from_d_bot = ((curr_c - active_sup) / active_sup) * 100
+        near_d_bottom = (0.0 <= pct_from_d_bot <= 3.5) and (curr_c >= active_sup)
+        is_green_day = (curr_c >= curr_o)
+
+        d_box_buy_v = float(np.sum(v[sup_bar:][c[sup_bar:] >= o[sup_bar:]]))
+        d_box_sell_v = float(np.sum(v[sup_bar:][c[sup_bar:] < o[sup_bar:]]))
+        d_box_tot_v = d_box_buy_v + d_box_sell_v
+        d_box_buy_pct = (d_box_buy_v / d_box_tot_v * 100) if d_box_tot_v > 0 else 50.0
+        d_buy_more_than_sell = is_green_day and (d_box_buy_v > d_box_sell_v)
+
+        is_blocked_by_d_res = False
+        if active_res is not None and active_res > curr_c:
+            if abs(curr_c - active_res) <= abs(curr_c - active_sup):
+                is_blocked_by_d_res = True
+            elif (active_res - curr_c) / active_res * 100 <= 3.0:
+                is_blocked_by_d_res = True
+
+        if near_d_bottom and d_buy_more_than_sell and not is_blocked_by_d_res:
+            desc = f"Hộp xanh ngày {active_sup:.1f} (+{pct_from_d_bot:.1f}%), Nến ngày xanh, Buy hộp {d_box_buy_pct:.0f}% > Sell {100-d_box_buy_pct:.0f}%"
+            return True, {
+                "type": "Gần Đáy Hộp Xanh Ngày",
+                "tag": "Gần Đáy Hộp Xanh Ngày",
+                "res_level": round(float(active_sup), 2),
+                "pct": round(float(pct_from_d_bot), 2),
+                "timing": "Đáy hộp xanh Ngày",
+                "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
+                "buy_vol_pct": round(float(d_box_buy_pct), 1),
                 "vol_surge": round(float(vol_surge), 2),
                 "desc": desc
             }
@@ -579,9 +614,11 @@ with st.sidebar:
         "🎯 Lọc theo điều kiện:",
         [
             "Tất cả", 
-            "Chỉ ĐK 3 (Break Res HOẶC Đáy Hộp Xanh Tuần)",
+            "Chỉ ĐK 3 (Break Res HOẶC Đáy Hộp Xanh)",
             "Chỉ Điểm Break Res (ĐK 3)",
-            "Chỉ Đáy Hộp Xanh Tuần (100% Khung Tuần)",
+            "Chỉ Đáy Hộp Xanh (Tuần & Ngày)",
+            "Chỉ Đáy Hộp Xanh Tuần (1W)",
+            "Chỉ Đáy Hộp Xanh Ngày (1D)",
             "Chỉ ĐK mới (Tuần MACD > Cam, Ngày hướng lên)", 
             "Chỉ ĐK cũ (Tuần MACD cắt lên Cam)", 
             "Đạt từ 2 ĐK trở lên (Kết hợp)",
@@ -607,7 +644,7 @@ st.markdown(f"""
     • <b>[ĐIỀU KIỆN CHUNG]:</b> 100% Nến Tháng (1M) phải là <b>Nến Mua (Nến xanh / Tăng điểm)</b>.<br>
     • <b>[ĐK 1 (Cũ)]:</b> Tuần (1W) MACD Xanh cắt lên Signal Cam.<br>
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
-    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>100% có Hộp Xanh xuất hiện trực tiếp dưới nến tuần, Nến tuần &amp; ngày xanh, Tổng Buy hộp &gt; Sell</b>).<br>
+    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu đang ở điểm <b>Break Res</b> hoặc <b>Gần Đáy Hộp Xanh + Chấm Xanh trên khung Tuần (1W) &amp; Ngày (1D)</b>, Nến ngày xanh, Tổng Buy hộp &gt; Sell).<br>
     • Cập nhật: <b>{datetime.now().strftime("%H:%M:%S - %d/%m/%Y")}</b>
 </div>
 """, unsafe_allow_html=True)
@@ -623,8 +660,12 @@ else:
         df_stocks = df_stocks[df_stocks["is_sr"] == True]
     elif "Chỉ Điểm Break Res" in cond_filter_opt:
         df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Break Res")]
-    elif "Chỉ Đáy Hộp Xanh Tuần" in cond_filter_opt:
+    elif "Chỉ Đáy Hộp Xanh (Tuần & Ngày)" in cond_filter_opt:
         df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"].str.contains("Gần Đáy Hộp Xanh"))]
+    elif "Chỉ Đáy Hộp Xanh Tuần" in cond_filter_opt:
+        df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Gần Đáy Hộp Xanh Tuần")]
+    elif "Chỉ Đáy Hộp Xanh Ngày" in cond_filter_opt:
+        df_stocks = df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Gần Đáy Hộp Xanh Ngày")]
     elif "Chỉ ĐK mới" in cond_filter_opt:
         df_stocks = df_stocks[df_stocks["is_new"] == True]
     elif "Chỉ ĐK cũ" in cond_filter_opt:
@@ -663,7 +704,7 @@ else:
         st.metric("🚀 Break Res (ĐK 3)", f"{br_count} mã")
     with col3:
         box_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"].str.contains("Gần Đáy Hộp Xanh"))])
-        st.metric("🟢 Đáy Hộp Xanh Tuần (ĐK 3)", f"{box_count} mã")
+        st.metric("🟢 Đáy Hộp Xanh (1W/1D)", f"{box_count} mã")
     with col4:
         new_count = len(df_stocks[df_stocks["is_new"] == True])
         st.metric("🔵 ĐK Mới", f"{new_count} mã")

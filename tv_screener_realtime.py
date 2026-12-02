@@ -127,6 +127,8 @@ def check_condition_3_break_or_retest(bars):
         # Hộp xanh bị hủy khi giá đóng cửa thủng đáy hộp
         if active_sup is not None and c[i] < active_sup * 0.985:
             active_sup = None
+            sup_top = None
+            sup_bar = None
 
     # TÍNH TOÁN DỮ LIỆU NẾN TUẦN (1W) & HỘP XANH CHUẨN XÁC TRÊN KHUNG TUẦN (CÁCH 1)
     t = bars.get('t', [])
@@ -250,6 +252,39 @@ def check_condition_3_break_or_retest(bars):
                 "timing": "Đáy hộp xanh Tuần",
                 "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
                 "buy_vol_pct": round(float(w_buy_pct), 1),
+                "vol_surge": round(float(vol_surge), 2),
+                "desc": desc
+            }
+
+    # TH3: GẦN ĐÁY HỘP XANH + CHẤM XANH TRÊN KHUNG NGÀY (1D)
+    if active_sup is not None and sup_bar is not None and (1 <= n - 1 - sup_bar <= 45):
+        pct_from_d_bot = ((curr_c - active_sup) / active_sup) * 100
+        near_d_bottom = (0.0 <= pct_from_d_bot <= 3.5) and (curr_c >= active_sup)
+        is_green_day = (curr_c >= curr_o)
+
+        d_box_buy_v = float(np.sum(v[sup_bar:][c[sup_bar:] >= o[sup_bar:]]))
+        d_box_sell_v = float(np.sum(v[sup_bar:][c[sup_bar:] < o[sup_bar:]]))
+        d_box_tot_v = d_box_buy_v + d_box_sell_v
+        d_box_buy_pct = (d_box_buy_v / d_box_tot_v * 100) if d_box_tot_v > 0 else 50.0
+        d_buy_more_than_sell = is_green_day and (d_box_buy_v > d_box_sell_v)
+
+        is_blocked_by_d_res = False
+        if active_res is not None and active_res > curr_c:
+            if abs(curr_c - active_res) <= abs(curr_c - active_sup):
+                is_blocked_by_d_res = True
+            elif (active_res - curr_c) / active_res * 100 <= 3.0:
+                is_blocked_by_d_res = True
+
+        if near_d_bottom and d_buy_more_than_sell and not is_blocked_by_d_res:
+            desc = f"Hộp xanh ngày {active_sup:.1f} (+{pct_from_d_bot:.1f}%), Nến ngày xanh, Buy hộp {d_box_buy_pct:.0f}% > Sell {100-d_box_buy_pct:.0f}%"
+            return True, {
+                "type": "Gần Đáy Hộp Xanh Ngày",
+                "tag": "Gần Đáy Hộp Xanh Ngày",
+                "res_level": round(float(active_sup), 2),
+                "pct": round(float(pct_from_d_bot), 2),
+                "timing": "Đáy hộp xanh Ngày",
+                "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
+                "buy_vol_pct": round(float(d_box_buy_pct), 1),
                 "vol_surge": round(float(vol_surge), 2),
                 "desc": desc
             }
@@ -566,7 +601,7 @@ def main():
     print("   2. [ĐIỀU KIỆN MỚI]: Tuần (1W) MACD Xanh hướng lên & trên Signal Cam, Histogram đổi màu;")
     print("                        Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.")
     print("   3. [ĐIỀU KIỆN 3 (MỚI)]: Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets")
-    print("                           -> Tìm cổ phiếu theo Ngày đang ở điểm BREAK RES hoặc GIÁ TUẦN GẦN ĐÁY HỘP XANH (Nến tuần & ngày xanh, Tổng Buy hộp > Sell).")
+    print("                           -> Tìm cổ phiếu đang ở điểm BREAK RES hoặc GẦN ĐÁY HỘP XANH + CHẤM XANH (Khung Tuần 1W & Ngày 1D, Nến ngày xanh, Tổng Buy hộp > Sell).")
     print("=" * 110)
 
     screener = TradingViewScreener()
