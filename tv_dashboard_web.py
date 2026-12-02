@@ -78,8 +78,9 @@ def check_condition_3_break_or_retest(bars):
     Kiểm tra ĐIỀU KIỆN 3: Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets:
     - TH1 - ĐIỂM BREAK RES: CHỈ lấy đúng phiên nến vừa bứt phá qua cản (Close >= Res và Close[1] < Res),
       tức là phiên nến hiện tại chính là phiên đầu tiên vượt cản.
-    - TH2 - GẦN ĐÁY HỘP XANH CÓ XU HƯỚNG ĐI LÊN: Cổ phiếu theo Ngày (1D) đang ở gần đáy hộp xanh
-      của chỉ báo SR Breaks and Resets (đáy hỗ trợ Pivot Low) và có nến bật tăng/rút chân hướng lên.
+    - TH2 - GẦN ĐÁY HỘP XANH CÓ XU HƯỚNG ĐI LÊN: Cổ phiếu đang ở gần đáy hộp xanh
+      của chỉ báo SR Breaks and Resets (đáy hỗ trợ Pivot Low), nến tuần & nến ngày xanh,
+      tổng khối lượng Buy của hộp đến hiện tại lớn hơn tổng khối lượng Sell.
     """
     if not bars or 'c' not in bars:
         return False, {}
@@ -160,13 +161,22 @@ def check_condition_3_break_or_retest(bars):
     curr_w_c = c[-1]
     curr_w_o = o[-1]
     w_buy_pct = 50.0
+    box_buy_v = 0.0
+    box_sell_v = 0.0
+    box_buy_pct = 50.0
     n_w = 0
 
     if t and len(t) == n and n >= 35:
         try:
             df_d = pd.DataFrame({'c': c, 'h': h, 'l': l, 'o': o, 'v': v, 't': pd.to_datetime(t, unit='s')}).set_index('t')
-            df_w = df_d.resample('W-FRI').agg({'o':'first','h':'max','l':'min','c':'last','v':'sum'}).dropna()
+            df_d['buy_v'] = np.where(df_d['c'] >= df_d['o'], df_d['v'], 0.0)
+            df_d['sell_v'] = np.where(df_d['c'] < df_d['o'], df_d['v'], 0.0)
+            df_w = df_d.resample('W-FRI').agg({
+                'o': 'first', 'h': 'max', 'l': 'min', 'c': 'last', 'v': 'sum',
+                'buy_v': 'sum', 'sell_v': 'sum'
+            }).dropna(subset=['c'])
             c_w, h_w, l_w, o_w, v_w = df_w['c'].values, df_w['h'].values, df_w['l'].values, df_w['o'].values, df_w['v'].values
+            buy_v_w, sell_v_w = df_w['buy_v'].values, df_w['sell_v'].values
             n_w = len(c_w)
             
             if n_w >= 10:
@@ -183,11 +193,18 @@ def check_condition_3_break_or_retest(bars):
                     if w_sup and c_w[idx_w] < w_sup * 0.985:
                         w_sup = None
                         w_sup_top = None
+                        w_sup_bar = None
                     # Pivot High Tuần -> Hộp Đỏ Kháng Cự Tuần
                     if h_w[p_w] == np.max(h_w[p_w - left_w : p_w + right_w + 1]):
                         w_res = h_w[p_w]
                     if w_res and c_w[idx_w] >= w_res:
                         w_res = None
+
+                if w_sup is not None and w_sup_bar is not None:
+                    box_buy_v = float(np.sum(buy_v_w[w_sup_bar:]))
+                    box_sell_v = float(np.sum(sell_v_w[w_sup_bar:]))
+                    box_tot_v = box_buy_v + box_sell_v
+                    box_buy_pct = (box_buy_v / box_tot_v * 100) if box_tot_v > 0 else 50.0
             
             # Tính khối lượng mua vs bán trong tuần
             dt_last = datetime.fromtimestamp(t[-1])
@@ -204,6 +221,7 @@ def check_condition_3_break_or_retest(bars):
             pass
 
     curr_c, prev_c = c[-1], c[-2]
+    curr_o = o[-1]
     curr_l, prev_l = l[-1], l[-2]
     curr_v = v[-1]
     avg_v = np.mean(v[-20:]) if len(v) >= 20 else np.mean(v)
@@ -231,11 +249,12 @@ def check_condition_3_break_or_retest(bars):
         pct_from_bot = ((curr_w_c - w_sup) / w_sup) * 100
         near_bottom = (0.0 <= pct_from_bot <= 3.5) and (curr_w_c >= w_sup)
 
-        # 2. Bắt buộc nến tuần phải là NẾN XANH / TĂNG (curr_w_c >= curr_w_o)
+        # 2. Bắt buộc nến tuần và nến ngày hiện tại phải là NẾN XANH
         is_green_week = (curr_w_c >= curr_w_o)
+        is_green_day = (curr_c >= curr_o)
 
-        # 3. Khối lượng mua tuần nhiều hơn bán (w_buy_pct >= 45%)
-        buy_more_than_sell = is_green_week and (w_buy_pct >= 45.0)
+        # 3. Khối lượng mua tuần (w_buy_pct >= 45%) và Tổng khối lượng Buy của hộp > Sell đến hiện tại
+        buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and (box_buy_v > box_sell_v)
 
         # 4. Loại trừ nếu gần Hộp Đỏ Kháng Cự Tuần
         is_blocked_by_res = False
@@ -246,7 +265,7 @@ def check_condition_3_break_or_retest(bars):
                 is_blocked_by_res = True
 
         if near_bottom and buy_more_than_sell and not is_blocked_by_res:
-            desc = f"Hộp xanh tuần {w_sup:.1f} (+{pct_from_bot:.1f}%), Nến tuần xanh (Vol Mua {w_buy_pct:.0f}% > Bán {100-w_buy_pct:.0f}%)"
+            desc = f"Hộp xanh tuần {w_sup:.1f} (+{pct_from_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {box_buy_pct:.0f}% > Sell {100-box_buy_pct:.0f}% (Tuần Mua {w_buy_pct:.0f}%)"
             return True, {
                 "type": "Gần Đáy Hộp Xanh Tuần",
                 "tag": "Gần Đáy Hộp Xanh Tuần",
@@ -588,7 +607,7 @@ st.markdown(f"""
     • <b>[ĐIỀU KIỆN CHUNG]:</b> 100% Nến Tháng (1M) phải là <b>Nến Mua (Nến xanh / Tăng điểm)</b>.<br>
     • <b>[ĐK 1 (Cũ)]:</b> Tuần (1W) MACD Xanh cắt lên Signal Cam.<br>
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
-    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>100% có Hộp Xanh xuất hiện trực tiếp dưới nến tuần & Nến tuần xanh</b>).<br>
+    • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu theo Ngày đang ở điểm <b>Break Res</b> hoặc <b>100% có Hộp Xanh xuất hiện trực tiếp dưới nến tuần, Nến tuần &amp; ngày xanh, Tổng Buy hộp &gt; Sell</b>).<br>
     • Cập nhật: <b>{datetime.now().strftime("%H:%M:%S - %d/%m/%Y")}</b>
 </div>
 """, unsafe_allow_html=True)

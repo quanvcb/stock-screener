@@ -61,6 +61,8 @@ var float active_sup = na
 var float sup_top = na
 var int sup_bar_idx = na
 var box sup_box = na
+var float box_buy_vol = 0.0
+var float box_sell_vol = 0.0
 
 // Khi có Pivot High mới -> Kháng cự (Resistance Box)
 if not na(pH)
@@ -80,10 +82,18 @@ if not na(res_box) and not na(active_res) and close <= active_res
 if not na(pL)
     active_sup := low[pivot_right]
     sup_top := math.min(open[pivot_right], close[pivot_right])
-    sup_bar_idx = bar_index - pivot_right
+    sup_bar_idx := bar_index - pivot_right
+    box_buy_vol := 0.0
+    box_sell_vol := 0.0
+    for k = 0 to pivot_right
+        box_buy_vol += (close[k] >= open[k]) ? volume[k] : 0.0
+        box_sell_vol += (close[k] < open[k]) ? volume[k] : 0.0
     if show_boxes
         sup_box := box.new(left=sup_bar_idx, top=sup_top, right=bar_index, bottom=active_sup, 
                            border_color=color.new(color.green, 40), bgcolor=color.new(color.green, 85))
+else if not na(active_sup)
+    box_buy_vol += (close >= open) ? volume : 0.0
+    box_sell_vol += (close < open) ? volume : 0.0
 
 // Kéo dài hộp hỗ trợ sang phải và hủy khi đóng cửa thủng đáy hộp
 if not na(sup_box) and not na(active_sup)
@@ -92,10 +102,14 @@ if not na(sup_box) and not na(active_sup)
     else
         active_sup := na
         sup_top := na
+        box_buy_vol := 0.0
+        box_sell_vol := 0.0
 
 if not na(active_sup) and close < active_sup * 0.985
     active_sup := na
     sup_top := na
+    box_buy_vol := 0.0
+    box_sell_vol := 0.0
 
 // VẼ ĐƯỜNG ĐÁY HỘP XANH HỖ TRỢ
 plot(show_dots ? active_sup : na, title="Đáy Hộp Xanh Hỗ Trợ", 
@@ -135,7 +149,12 @@ else
 
 week_vol_total = week_buy_vol + week_sell_vol
 week_buy_pct = week_vol_total > 0 ? (week_buy_vol / week_vol_total * 100) : 50.0
-is_week_buy_more = (close >= open) and ((week_buy_vol >= week_sell_vol) or (week_buy_pct >= 48.0))
+is_day_green = request.security(syminfo.tickerid, "D", close >= open)
+box_vol_total = box_buy_vol + box_sell_vol
+box_buy_pct = box_vol_total > 0 ? (box_buy_vol / box_vol_total * 100) : 50.0
+is_box_buy_more = (box_buy_vol > box_sell_vol)
+
+is_week_buy_more = (close >= open) and is_day_green and is_box_buy_more and ((week_buy_vol >= week_sell_vol) or (week_buy_pct >= 48.0))
 
 touch_box = not na(active_sup) and (low <= math.max(sup_top, active_sup * 1.025) or low[1] <= math.max(sup_top, active_sup * 1.025))
 near_bottom = touch_box and (close >= active_sup) and ((close - active_sup) / active_sup <= 0.03)
@@ -163,11 +182,11 @@ else if break_res
               style=label.style_label_down, color=color.new(color.teal, 20), textcolor=color.white, 
               size=size.tiny)
 
-// Nhãn Đáy Hộp Xanh (Tuần Mua > Bán)
+// Nhãn Đáy Hộp Xanh (Tuần & Ngày Xanh, Buy Hộp > Sell)
 if sup_signal
-    label.new(bar_index, low, text="🟢 Đáy Hộp Xanh\n(Mua Tuần: " + str.tostring(week_buy_pct, "#") + "%)\n[" + str.tostring(close, "#.##") + "]", 
+    label.new(bar_index, low, text="🟢 Đáy Hộp Xanh\n(Buy Hộp: " + str.tostring(box_buy_pct, "#") + "% | Tuần: " + str.tostring(week_buy_pct, "#") + "%)\n[" + str.tostring(close, "#.##") + "]", 
               style=label.style_label_up, color=color.new(color.teal, 0), textcolor=color.white, 
-              size=size.small, tooltip="Giá tuần gần đáy hộp xanh hỗ trợ và khối lượng mua tuần nhiều hơn bán!")
+              size=size.small, tooltip="Giá gần đáy hộp xanh, nến ngày xanh và tổng khối lượng Buy của hộp lớn hơn Sell!")
 
 // ==============================================================================
 // 6. CẢNH BÁO (ALERTS)
