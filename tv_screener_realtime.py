@@ -139,6 +139,7 @@ def check_condition_3_break_or_retest(bars):
     curr_w_c = c[-1]
     curr_w_o = o[-1]
     w_buy_pct = 50.0
+    prev_w_buy_pct = 50.0
     box_buy_v = 0.0
     box_sell_v = 0.0
     box_buy_pct = 50.0
@@ -194,7 +195,7 @@ def check_condition_3_break_or_retest(bars):
                     box_tot_v = box_buy_v + box_sell_v
                     box_buy_pct = (box_buy_v / box_tot_v * 100) if box_tot_v > 0 else 50.0
             
-            # Tính khối lượng mua vs bán trong tuần
+            # Tính khối lượng mua vs bán trong tuần (tính đến hôm nay và đến hết hôm qua)
             dt_last = datetime.fromtimestamp(t[-1])
             start_of_week = dt_last - timedelta(days=dt_last.weekday())
             start_of_week = start_of_week.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -205,6 +206,14 @@ def check_condition_3_break_or_retest(bars):
             w_sell_v = sum(v[idx] for idx in week_indices if c[idx] < o[idx])
             w_tot_v = sum(v[idx] for idx in week_indices)
             w_buy_pct = (w_buy_v / w_tot_v * 100) if w_tot_v > 0 else 50.0
+
+            prev_week_indices = [idx for idx in week_indices if idx < n - 1]
+            if prev_week_indices:
+                prev_w_buy_v = sum(v[idx] for idx in prev_week_indices if c[idx] >= o[idx])
+                prev_w_tot_v = sum(v[idx] for idx in prev_week_indices)
+                prev_w_buy_pct = (prev_w_buy_v / prev_w_tot_v * 100) if prev_w_tot_v > 0 else 50.0
+            elif n_w >= 2 and v_w[-2] > 0:
+                prev_w_buy_pct = float(buy_v_w[-2]) / float(v_w[-2]) * 100
         except Exception:
             pass
 
@@ -241,8 +250,9 @@ def check_condition_3_break_or_retest(bars):
         is_green_week = (curr_w_c >= curr_w_o)
         is_green_day = (curr_c >= curr_o)
 
-        # 3. Khối lượng mua tuần (w_buy_pct >= 45%) và Tổng khối lượng Buy của hộp theo nến ngày > 50% (Buy > Sell)
-        buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and (box_buy_v > box_sell_v) and (box_buy_pct > 50.0)
+        # 3. Khối lượng mua tuần (w_buy_pct >= 45% và tăng so với hôm qua) và Tổng khối lượng Buy của hộp theo nến ngày > 50% (Buy > Sell)
+        w_buy_pct_up = (w_buy_pct > prev_w_buy_pct) or (w_buy_pct == 100.0 and prev_w_buy_pct == 100.0 and v[-1] > 0)
+        buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and w_buy_pct_up and (box_buy_v > box_sell_v) and (box_buy_pct > 50.0)
 
         # 4. Loại trừ nếu gần Hộp Đỏ Kháng Cự Tuần
         is_blocked_by_res = False
@@ -253,7 +263,7 @@ def check_condition_3_break_or_retest(bars):
                 is_blocked_by_res = True
 
         if near_bottom and buy_more_than_sell and not is_blocked_by_res:
-            desc = f"Hộp xanh tuần {w_sup:.1f} (+{pct_from_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {box_buy_pct:.0f}% > Sell {100-box_buy_pct:.0f}% (Tuần Mua {w_buy_pct:.0f}%)"
+            desc = f"Hộp xanh tuần {w_sup:.1f} (+{pct_from_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {box_buy_pct:.0f}% > Sell {100-box_buy_pct:.0f}% (Tuần Mua {prev_w_buy_pct:.0f}% ➔ {w_buy_pct:.0f}%)"
             return True, {
                 "type": "Gần Đáy Hộp Xanh Tuần",
                 "tag": "Gần Đáy Hộp Xanh Tuần",
