@@ -13,6 +13,7 @@ import pandas as pd
 import numpy as np
 import requests
 import time
+import json
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 
@@ -595,8 +596,9 @@ def fetch_screener_data():
                 })
             if records:
                 try:
+                    cache_str = json.dumps(records, ensure_ascii=False, indent=2)
                     with open("screener_cache.json", "w", encoding="utf-8") as f:
-                        json.dump(records, f, ensure_ascii=False, indent=2)
+                        f.write(cache_str)
                 except Exception:
                     pass
                 return pd.DataFrame(records)
