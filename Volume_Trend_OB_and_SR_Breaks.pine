@@ -86,16 +86,14 @@ if not na(pL)
     box_buy_vol := 0.0
     box_sell_vol := 0.0
     for k = 0 to pivot_right
-        if high[k] >= active_sup and low[k] <= sup_top
-            box_buy_vol += (close[k] >= open[k]) ? volume[k] : 0.0
-            box_sell_vol += (close[k] < open[k]) ? volume[k] : 0.0
+        box_buy_vol += (close[k] >= open[k]) ? volume[k] : 0.0
+        box_sell_vol += (close[k] < open[k]) ? volume[k] : 0.0
     if show_boxes
         sup_box := box.new(left=sup_bar_idx, top=sup_top, right=bar_index, bottom=active_sup, 
                            border_color=color.new(color.green, 40), bgcolor=color.new(color.green, 85))
 else if not na(active_sup)
-    if high >= active_sup and low <= sup_top
-        box_buy_vol += (close >= open) ? volume : 0.0
-        box_sell_vol += (close < open) ? volume : 0.0
+    box_buy_vol += (close >= open) ? volume : 0.0
+    box_sell_vol += (close < open) ? volume : 0.0
 
 // Kéo dài hộp hỗ trợ sang phải và hủy khi đóng cửa thủng đáy hộp
 if not na(sup_box) and not na(active_sup)
