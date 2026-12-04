@@ -179,8 +179,18 @@ def check_condition_3_break_or_retest(bars):
                         w_res = None
 
                 if w_sup is not None and w_sup_bar is not None:
-                    box_buy_v = float(np.sum(buy_v_w[w_sup_bar:]))
-                    box_sell_v = float(np.sum(sell_v_w[w_sup_bar:]))
+                    week_end = df_w.index[w_sup_bar].normalize()
+                    week_start = week_end - pd.Timedelta(days=6)
+                    week_end_excl = week_end + pd.Timedelta(days=1)
+                    df_d_week = df_d[(df_d.index >= week_start) & (df_d.index < week_end_excl)]
+                    if not df_d_week.empty:
+                        w_sup_day_ts = df_d_week.index[int(np.argmin(df_d_week['l'].values))]
+                        df_d_box = df_d[df_d.index >= w_sup_day_ts]
+                        box_buy_v = float(df_d_box['buy_v'].sum())
+                        box_sell_v = float(df_d_box['sell_v'].sum())
+                    else:
+                        box_buy_v = float(np.sum(buy_v_w[w_sup_bar:]))
+                        box_sell_v = float(np.sum(sell_v_w[w_sup_bar:]))
                     box_tot_v = box_buy_v + box_sell_v
                     box_buy_pct = (box_buy_v / box_tot_v * 100) if box_tot_v > 0 else 50.0
             
@@ -231,8 +241,8 @@ def check_condition_3_break_or_retest(bars):
         is_green_week = (curr_w_c >= curr_w_o)
         is_green_day = (curr_c >= curr_o)
 
-        # 3. Khối lượng mua tuần (w_buy_pct >= 45%) và Tổng khối lượng Buy của hộp > Sell đến hiện tại
-        buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and (box_buy_v > box_sell_v)
+        # 3. Khối lượng mua tuần (w_buy_pct >= 45%) và Tổng khối lượng Buy của hộp theo nến ngày > 50% (Buy > Sell)
+        buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and (box_buy_v > box_sell_v) and (box_buy_pct > 50.0)
 
         # 4. Loại trừ nếu gần Hộp Đỏ Kháng Cự Tuần
         is_blocked_by_res = False
@@ -268,7 +278,7 @@ def check_condition_3_break_or_retest(bars):
         d_box_sell_v = float(np.sum(v[sup_bar:][c[sup_bar:] < o[sup_bar:]]))
         d_box_tot_v = d_box_buy_v + d_box_sell_v
         d_box_buy_pct = (d_box_buy_v / d_box_tot_v * 100) if d_box_tot_v > 0 else 50.0
-        d_buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and (d_box_buy_v > d_box_sell_v)
+        d_buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and (d_box_buy_v > d_box_sell_v) and (d_box_buy_pct > 50.0)
 
         is_blocked_by_d_res = False
         if active_res is not None and active_res > curr_c:
