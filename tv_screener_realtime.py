@@ -49,18 +49,173 @@ def get_hist_color_4c(h, h_prev):
     else:
         return "Đỏ đậm" if h <= h_prev else "Đỏ nhạt"
 
+def _is_month_buy_candle(o_m, c_m, chg_m, rec_m):
+    """Kiểm tra nến Tháng (1M) là nến mua (xanh / tăng điểm)."""
+    if o_m is not None and c_m is not None:
+        return (c_m >= o_m) or (chg_m is not None and chg_m >= 0) or (rec_m is not None and rec_m >= 0.1)
+    if chg_m is not None:
+        return (chg_m >= 0) or (rec_m is not None and rec_m >= 0.1)
+    if rec_m is not None:
+        return rec_m >= 0.1
+    return False
+
+def _pine_rma(series, length):
+    """Tính RMA (Wilder's Smoothing) chuẩn Pine Script v5 cho ta.atr(length)."""
+    arr = np.asarray(series, dtype=float)
+    out = np.full(len(arr), np.nan)
+    if len(arr) < length:
+        return out
+    out[length - 1] = np.mean(arr[:length])
+    alpha = 1.0 / length
+    for i in range(length, len(arr)):
+        out[i] = alpha * arr[i] + (1.0 - alpha) * out[i - 1]
+    return out
+
+def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0):
+    """
+    Tái lập chính xác 100% chỉ báo:
+    'Support and Resistance (High Volume Boxes) [ChartPrime]' trên TradingView.
+    """
+    n = len(c)
+    if n < 205:
+        return None
+
+    # Delta Volume (upAndDownVolume)
+    vol_arr = np.zeros(n)
+    is_buy = True
+    for i in range(n):
+        if c[i] > o[i]:
+            is_buy = True
+        elif c[i] < o[i]:
+            is_buy = False
+        vol_arr[i] = v[i] if is_buy else -v[i]
+
+    vol_div = vol_arr / 2.5
+    vol_hi = pd.Series(vol_div).rolling(vol_len).max().values
+    vol_lo = pd.Series(vol_div).rolling(vol_len).min().values
+
+    tr = np.empty(n)
+    tr[0] = h[0] - l[0]
+    tr[1:] = np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - c[:-1]), np.abs(l[1:] - c[:-1])))
+    atr = _pine_rma(tr, 200)
+
+    sup_lv = np.nan
+    sup_lv1 = np.nan
+    sup_bar = None
+    sup_is_green = False
+    res_lv = np.nan
+    res_lv1 = np.nan
+    res_bar = None
+    res_is_green = False
+    res_is_sup = False
+    sup_is_res = False
+
+    prev_l = np.nan
+    prev_h = np.nan
+    prev_sup_lv = np.nan
+    prev_sup_lv1 = np.nan
+    prev_res_lv = np.nan
+    prev_res_lv1 = np.nan
+    last_break_res = False
+    last_break_res_lv = np.nan
+
+    for i in range(n):
+        piv_hi = np.nan
+        piv_lo = np.nan
+        if i >= 2 * lookback:
+            p = i - lookback
+            left_slice = c[p - lookback : p]
+            right_slice = c[p + 1 : p + lookback + 1]
+            if c[p] >= np.max(left_slice) and c[p] > np.max(right_slice):
+                piv_hi = c[p]
+            if c[p] <= np.min(left_slice) and c[p] < np.min(right_slice):
+                piv_lo = c[p]
+
+        w = atr[i] * box_width if not np.isnan(atr[i]) else np.nan
+
+        if not np.isnan(piv_lo) and not np.isnan(vol_hi[i]) and vol_arr[i] > vol_hi[i] and not np.isnan(w):
+            sup_lv = piv_lo
+            sup_lv1 = sup_lv - w
+            sup_bar = i - lookback
+            sup_is_green = True
+
+        if not np.isnan(piv_hi) and not np.isnan(vol_lo[i]) and vol_arr[i] < vol_lo[i] and not np.isnan(w):
+            res_lv = piv_hi
+            res_lv1 = res_lv + w
+            res_bar = i - lookback
+            res_is_green = False
+
+        brekout_res = (not np.isnan(res_lv1) and not np.isnan(prev_res_lv1) and l[i] > res_lv1 and prev_l <= prev_res_lv1)
+        res_holds = (not np.isnan(res_lv) and not np.isnan(prev_res_lv) and h[i] < res_lv and prev_h >= prev_res_lv)
+        sup_holds = (not np.isnan(sup_lv) and not np.isnan(prev_sup_lv) and l[i] > sup_lv and prev_l <= prev_sup_lv)
+        brekout_sup = (not np.isnan(sup_lv1) and not np.isnan(prev_sup_lv1) and h[i] < sup_lv1 and prev_h >= prev_sup_lv1)
+
+        prev_res_is_sup = res_is_sup
+        if brekout_sup:
+            sup_is_green = False
+            sup_is_res = True
+        if sup_holds:
+            sup_is_green = True
+            sup_is_res = False
+        if brekout_res:
+            res_is_green = True
+            res_is_sup = True
+        if res_holds:
+            res_is_green = False
+            res_is_sup = False
+
+        if i == n - 1:
+            last_break_res = bool(brekout_res and not prev_res_is_sup)
+            last_break_res_lv = res_lv
+
+        prev_l = l[i]
+        prev_h = h[i]
+        prev_sup_lv = sup_lv
+        prev_sup_lv1 = sup_lv1
+        prev_res_lv = res_lv
+        prev_res_lv1 = res_lv1
+
+    green_boxes = []
+    red_boxes = []
+    if sup_bar is not None and not np.isnan(sup_lv1):
+        box_entry = (float(sup_lv1), float(sup_lv), int(sup_bar), "sup")
+        (green_boxes if sup_is_green else red_boxes).append(box_entry)
+    if res_bar is not None and not np.isnan(res_lv):
+        box_entry = (float(res_lv), float(res_lv1), int(res_bar), "res_flip")
+        (green_boxes if res_is_green else red_boxes).append(box_entry)
+
+    return {
+        "break_res_now": last_break_res,
+        "break_res_lv": float(last_break_res_lv) if not np.isnan(last_break_res_lv) else None,
+        "green_boxes": green_boxes,
+        "red_boxes": red_boxes,
+    }
+
+def _is_blocked_by_red_boxes(price, box_bot, red_boxes):
+    """Kiểm tra giá có đang nằm quá sát phía dưới Hộp Đỏ kháng cự không."""
+    for red_bot, _red_top, _bar, _kind in red_boxes:
+        if red_bot > price:
+            if abs(price - red_bot) <= abs(price - box_bot):
+                return True
+            if (red_bot - price) / red_bot * 100 <= 3.0:
+                return True
+    return False
+
 def check_condition_3_break_or_retest(bars):
     """
-    Kiểm tra ĐIỀU KIỆN 3: Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets:
-    - TH1 - ĐIỂM BREAK RES: CHỈ lấy đúng phiên nến vừa bứt phá qua cản (Close >= Res và Close[1] < Res),
-      tức là phiên nến hiện tại chính là phiên đầu tiên vượt cản.
-    - TH2 - GẦN ĐÁY HỘP XANH CÓ XU HƯỚNG ĐI LÊN: Cổ phiếu đang ở gần đáy hộp xanh
-      của chỉ báo SR Breaks and Resets (đáy hỗ trợ Pivot Low), nến tuần & nến ngày xanh,
-      tổng khối lượng Buy của hộp đến hiện tại lớn hơn tổng khối lượng Sell.
+    Kiểm tra ĐIỀU KIỆN 3: Kết hợp Volume-Trend Order Block Engine &
+    Support and Resistance (High Volume Boxes) [ChartPrime]:
+    - TH1 - ĐIỂM BREAK RES: Đúng phiên xuất hiện nhãn 'Break Res' của ChartPrime (1D).
+    - TH2 - GẦN ĐÁY HỘP XANH TUẦN: Có Hộp Xanh ChartPrime trên khung Tuần (1W),
+      giá đóng cửa tuần gần đáy hộp (0-3.5%), nến tuần & ngày xanh, lực mua tuần >= 45%
+      và tăng so với hôm qua, tổng Buy hộp theo nến ngày > 50%.
+    - TH3 - GẦN ĐÁY HỘP XANH NGÀY: Có Hộp Xanh ChartPrime trên khung Ngày (1D),
+      giá đóng cửa ngày gần đáy hộp (0-3.5%), nến tuần & ngày xanh, lực mua tuần >= 45%,
+      tổng Buy hộp theo nến ngày > 50%.
     """
     if not bars or 'c' not in bars:
         return False, {}
-        
+
     c = np.array(bars['c'], dtype=float)
     h = np.array(bars['h'], dtype=float)
     l = np.array(bars['l'], dtype=float)
@@ -69,7 +224,7 @@ def check_condition_3_break_or_retest(bars):
     n = len(c)
     if n < 25:
         return False, {}
-        
+
     # --- 1. CHỈ BÁO VOLUME-TREND ORDER BLOCK ENGINE ---
     tr = np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - c[:-1]), np.abs(l[1:] - c[:-1])))
     tr = np.insert(tr, 0, h[0] - l[0])
@@ -80,7 +235,7 @@ def check_condition_3_break_or_retest(bars):
     trend = 1
     trail_up = up_band[0]
     trail_dn = dn_band[0]
-    
+
     for i in range(1, n):
         trail_up = max(up_band[i], trail_up) if c[i-1] > trail_up else up_band[i]
         trail_dn = min(dn_band[i], trail_dn) if c[i-1] < trail_dn else dn_band[i]
@@ -94,56 +249,18 @@ def check_condition_3_break_or_retest(bars):
     recent_tot_v = np.sum(v[-10:])
     buy_vol_pct = (recent_buy_v / recent_tot_v * 100) if recent_tot_v > 0 else 50.0
 
-    # --- 2. CHỈ BÁO SR BREAKS AND RESETS (Mô hình chuẩn ChartPrime) ---
-    left, right = 5, 1
-    active_res = None
-    broken_res = None
-    breakout_at_current_bar = False
-    last_break_res = None
+    # --- 2. CHỈ BÁO CHARTPRIME HIGH VOLUME BOXES TRÊN KHUNG NGÀY (1D) ---
+    cp_d = _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0)
 
-    active_sup = None
-    sup_top = None
-    sup_bar = None
-
-    for i in range(left + right, n):
-        pivot_bar = i - right
-        # 1. Pivot High -> Kháng cự (Resistance)
-        if h[pivot_bar] == np.max(h[pivot_bar - left : pivot_bar + right + 1]):
-            active_res = h[pivot_bar]
-            
-        if active_res is not None and c[i] >= active_res and c[i-1] < active_res:
-            broken_res = active_res
-            last_break_res = active_res
-            active_res = None
-            if i == n - 1:
-                breakout_at_current_bar = True
-
-        # 2. Pivot Low -> Đáy Hộp Xanh Hỗ Trợ (Support Box)
-        if l[pivot_bar] == np.min(l[pivot_bar - left : pivot_bar + right + 1]):
-            active_sup = l[pivot_bar]
-            sup_top = min(o[pivot_bar], c[pivot_bar]) if o[pivot_bar] != c[pivot_bar] else active_sup * 1.015
-            sup_bar = pivot_bar
-            
-        # Hộp xanh bị hủy khi giá đóng cửa thủng đáy hộp
-        if active_sup is not None and c[i] < active_sup * 0.985:
-            active_sup = None
-            sup_top = None
-            sup_bar = None
-
-    # TÍNH TOÁN DỮ LIỆU NẾN TUẦN (1W) & HỘP XANH CHUẨN XÁC TRÊN KHUNG TUẦN (CÁCH 1)
+    # --- 3. TÍNH TOÁN DỮ LIỆU NẾN TUẦN (1W) & HỘP XANH CHARTPRIME TRÊN KHUNG TUẦN ---
     t = bars.get('t', [])
-    w_sup = None
-    w_sup_top = None
-    w_sup_bar = None
-    w_res = None
+    cp_w = None
+    df_d = None
+    df_w = None
     curr_w_c = c[-1]
     curr_w_o = o[-1]
     w_buy_pct = 50.0
     prev_w_buy_pct = 50.0
-    box_buy_v = 0.0
-    box_sell_v = 0.0
-    box_buy_pct = 50.0
-    n_w = 0
 
     if t and len(t) == n and n >= 35:
         try:
@@ -155,55 +272,24 @@ def check_condition_3_break_or_retest(bars):
                 'buy_v': 'sum', 'sell_v': 'sum'
             }).dropna(subset=['c'])
             c_w, h_w, l_w, o_w, v_w = df_w['c'].values, df_w['h'].values, df_w['l'].values, df_w['o'].values, df_w['v'].values
-            buy_v_w, sell_v_w = df_w['buy_v'].values, df_w['sell_v'].values
+            buy_v_w = df_w['buy_v'].values
             n_w = len(c_w)
-            
-            if n_w >= 10:
-                curr_w_c = c_w[-1]
-                curr_w_o = o_w[-1]
-                left_w, right_w = 4, 1
-                for idx_w in range(left_w + right_w, n_w):
-                    p_w = idx_w - right_w
-                    # Pivot Low Tuần -> Hộp Xanh Hỗ Trợ Tuần (Chuẩn 100% trên nến tuần)
-                    if l_w[p_w] == np.min(l_w[p_w - left_w : p_w + right_w + 1]):
-                        w_sup = l_w[p_w]
-                        w_sup_top = min(o_w[p_w], c_w[p_w])
-                        w_sup_bar = p_w
-                    if w_sup and c_w[idx_w] < w_sup * 0.985:
-                        w_sup = None
-                        w_sup_top = None
-                        w_sup_bar = None
-                    # Pivot High Tuần -> Hộp Đỏ Kháng Cự Tuần
-                    if h_w[p_w] == np.max(h_w[p_w - left_w : p_w + right_w + 1]):
-                        w_res = h_w[p_w]
-                    if w_res and c_w[idx_w] >= w_res:
-                        w_res = None
 
-                if w_sup is not None and w_sup_bar is not None:
-                    week_end = df_w.index[w_sup_bar].normalize()
-                    week_start = week_end - pd.Timedelta(days=6)
-                    week_end_excl = week_end + pd.Timedelta(days=1)
-                    df_d_week = df_d[(df_d.index >= week_start) & (df_d.index < week_end_excl)]
-                    if not df_d_week.empty:
-                        w_sup_day_ts = df_d_week.index[int(np.argmin(df_d_week['l'].values))]
-                        df_d_box = df_d[df_d.index >= w_sup_day_ts]
-                        box_buy_v = float(df_d_box['buy_v'].sum())
-                        box_sell_v = float(df_d_box['sell_v'].sum())
-                    else:
-                        box_buy_v = float(np.sum(buy_v_w[w_sup_bar:]))
-                        box_sell_v = float(np.sum(sell_v_w[w_sup_bar:]))
-                    box_tot_v = box_buy_v + box_sell_v
-                    box_buy_pct = (box_buy_v / box_tot_v * 100) if box_tot_v > 0 else 50.0
-            
+            if n_w >= 1:
+                curr_w_c = float(c_w[-1])
+                curr_w_o = float(o_w[-1])
+            if n_w >= 205:
+                cp_w = _calc_chartprime_sr_boxes(o_w, h_w, l_w, c_w, v_w, lookback=20, vol_len=2, box_width=1.0)
+
             # Tính khối lượng mua vs bán trong tuần (tính đến hôm nay và đến hết hôm qua)
             dt_last = datetime.fromtimestamp(t[-1])
             start_of_week = dt_last - timedelta(days=dt_last.weekday())
             start_of_week = start_of_week.replace(hour=0, minute=0, second=0, microsecond=0)
             start_of_week_ts = int(start_of_week.timestamp())
             week_indices = [idx for idx, ts in enumerate(t) if ts >= start_of_week_ts]
-            if not week_indices: week_indices = [n - 1]
+            if not week_indices:
+                week_indices = [n - 1]
             w_buy_v = sum(v[idx] for idx in week_indices if c[idx] >= o[idx])
-            w_sell_v = sum(v[idx] for idx in week_indices if c[idx] < o[idx])
             w_tot_v = sum(v[idx] for idx in week_indices)
             w_buy_pct = (w_buy_v / w_tot_v * 100) if w_tot_v > 0 else 50.0
 
@@ -217,15 +303,15 @@ def check_condition_3_break_or_retest(bars):
         except Exception:
             pass
 
-    curr_c, prev_c = c[-1], c[-2]
-    curr_o = o[-1]
-    curr_l, prev_l = l[-1], l[-2]
-    curr_v = v[-1]
+    curr_c = float(c[-1])
+    curr_o = float(o[-1])
+    curr_v = float(v[-1])
     avg_v = np.mean(v[-20:]) if len(v) >= 20 else np.mean(v)
     vol_surge = (curr_v / avg_v) if avg_v > 0 else 1.0
 
-    # TH1: ĐIỂM BREAK RES CHUẨN XÁC (Đúng phiên bứt phá hôm nay)
-    if breakout_at_current_bar and last_break_res is not None:
+    # TH1: ĐIỂM BREAK RES CHUẨN CHARTPRIME (1D)
+    if cp_d and cp_d["break_res_now"] and cp_d["break_res_lv"] is not None:
+        last_break_res = cp_d["break_res_lv"]
         pct = ((curr_c - last_break_res) / last_break_res) * 100
         desc = f"Break Res {last_break_res:.1f} ({pct:+.1f}%), Vol x{vol_surge:.1f} (Đúng phiên nay)"
         return True, {
@@ -240,79 +326,80 @@ def check_condition_3_break_or_retest(bars):
             "desc": desc
         }
 
-    # TH2: CÁCH 1 - GIÁ TUẦN GẦN ĐÁY HỘP XANH TUẦN (100% CÓ HỘP XANH DƯỚI NẾN TUẦN)
-    if w_sup is not None and w_sup_bar is not None and (1 <= n_w - 1 - w_sup_bar <= 25):
-        # 1. Giá tuần gần đáy hộp xanh tuần (khoảng cách 0.0% đến 3.5%)
-        pct_from_bot = ((curr_w_c - w_sup) / w_sup) * 100
-        near_bottom = (0.0 <= pct_from_bot <= 3.5) and (curr_w_c >= w_sup)
+    is_green_week = (curr_w_c >= curr_w_o)
+    is_green_day = (curr_c >= curr_o)
+    w_buy_pct_up = (w_buy_pct > prev_w_buy_pct) or (w_buy_pct == 100.0 and prev_w_buy_pct == 100.0 and curr_v > 0)
 
-        # 2. Bắt buộc nến tuần và nến ngày hiện tại phải là NẾN XANH
-        is_green_week = (curr_w_c >= curr_w_o)
-        is_green_day = (curr_c >= curr_o)
+    # TH2: GẦN ĐÁY HỘP XANH TUẦN (CHUẨN CHARTPRIME 1W)
+    if cp_w and cp_w["green_boxes"] and df_d is not None and df_w is not None:
+        if is_green_week and is_green_day and (w_buy_pct >= 45.0) and w_buy_pct_up:
+            candidates_w = sorted(cp_w["green_boxes"], key=lambda x: abs(curr_w_c - x[0]))
+            for w_bot, _w_top, w_bar, w_kind in candidates_w:
+                pct_from_bot = ((curr_w_c - w_bot) / w_bot) * 100
+                if not (0.0 <= pct_from_bot <= 3.5):
+                    continue
+                week_end = df_w.index[w_bar].normalize()
+                week_start = week_end - pd.Timedelta(days=6)
+                week_end_excl = week_end + pd.Timedelta(days=1)
+                df_d_week = df_d[(df_d.index >= week_start) & (df_d.index < week_end_excl)]
+                if not df_d_week.empty:
+                    idx_fn = np.argmin if w_kind == "sup" else np.argmax
+                    w_box_day_ts = df_d_week.index[int(idx_fn(df_d_week['c'].values))]
+                    df_d_box = df_d[df_d.index >= w_box_day_ts]
+                    box_buy_v = float(df_d_box['buy_v'].sum())
+                    box_sell_v = float(df_d_box['sell_v'].sum())
+                else:
+                    box_buy_v = 0.0
+                    box_sell_v = 0.0
+                box_tot_v = box_buy_v + box_sell_v
+                box_buy_pct = (box_buy_v / box_tot_v * 100) if box_tot_v > 0 else 50.0
+                if not (box_buy_v > box_sell_v and box_buy_pct > 50.0):
+                    continue
+                if _is_blocked_by_red_boxes(curr_w_c, w_bot, cp_w["red_boxes"]):
+                    continue
+                desc = f"Hộp xanh tuần {w_bot:.1f} (+{pct_from_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {box_buy_pct:.0f}% > Sell {100-box_buy_pct:.0f}% (Tuần Mua {prev_w_buy_pct:.0f}% ➔ {w_buy_pct:.0f}%)"
+                return True, {
+                    "type": "Gần Đáy Hộp Xanh Tuần",
+                    "tag": "Gần Đáy Hộp Xanh Tuần",
+                    "res_level": round(float(w_bot), 2),
+                    "pct": round(float(pct_from_bot), 2),
+                    "timing": "Đáy hộp xanh Tuần",
+                    "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
+                    "buy_vol_pct": round(float(w_buy_pct), 1),
+                    "vol_surge": round(float(vol_surge), 2),
+                    "desc": desc
+                }
 
-        # 3. Khối lượng mua tuần (w_buy_pct >= 45% và tăng so với hôm qua) và Tổng khối lượng Buy của hộp theo nến ngày > 50% (Buy > Sell)
-        w_buy_pct_up = (w_buy_pct > prev_w_buy_pct) or (w_buy_pct == 100.0 and prev_w_buy_pct == 100.0 and v[-1] > 0)
-        buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and w_buy_pct_up and (box_buy_v > box_sell_v) and (box_buy_pct > 50.0)
-
-        # 4. Loại trừ nếu gần Hộp Đỏ Kháng Cự Tuần
-        is_blocked_by_res = False
-        if w_res is not None:
-            if abs(curr_w_c - w_res) <= abs(curr_w_c - w_sup):
-                is_blocked_by_res = True
-            elif (w_res - curr_w_c) / w_res * 100 <= 3.0:
-                is_blocked_by_res = True
-
-        if near_bottom and buy_more_than_sell and not is_blocked_by_res:
-            desc = f"Hộp xanh tuần {w_sup:.1f} (+{pct_from_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {box_buy_pct:.0f}% > Sell {100-box_buy_pct:.0f}% (Tuần Mua {prev_w_buy_pct:.0f}% ➔ {w_buy_pct:.0f}%)"
-            return True, {
-                "type": "Gần Đáy Hộp Xanh Tuần",
-                "tag": "Gần Đáy Hộp Xanh Tuần",
-                "res_level": round(float(w_sup), 2),
-                "pct": round(float(pct_from_bot), 2),
-                "timing": "Đáy hộp xanh Tuần",
-                "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
-                "buy_vol_pct": round(float(w_buy_pct), 1),
-                "vol_surge": round(float(vol_surge), 2),
-                "desc": desc
-            }
-
-    # TH3: GẦN ĐÁY HỘP XANH + CHẤM XANH TRÊN KHUNG NGÀY (1D) & THỎA ĐẦY ĐỦ ĐK CŨ
-    if active_sup is not None and sup_bar is not None and (2 <= n - 1 - sup_bar <= 45):
-        pct_from_d_bot = ((curr_c - active_sup) / active_sup) * 100
-        near_d_bottom = (0.0 <= pct_from_d_bot <= 3.5) and (curr_c >= active_sup)
-
-        is_green_week = (curr_w_c >= curr_w_o)
-        is_green_day = (curr_c >= curr_o)
-
-        d_box_buy_v = float(np.sum(v[sup_bar:][c[sup_bar:] >= o[sup_bar:]]))
-        d_box_sell_v = float(np.sum(v[sup_bar:][c[sup_bar:] < o[sup_bar:]]))
-        d_box_tot_v = d_box_buy_v + d_box_sell_v
-        d_box_buy_pct = (d_box_buy_v / d_box_tot_v * 100) if d_box_tot_v > 0 else 50.0
-        d_buy_more_than_sell = is_green_week and is_green_day and (w_buy_pct >= 45.0) and (d_box_buy_v > d_box_sell_v) and (d_box_buy_pct > 50.0)
-
-        is_blocked_by_d_res = False
-        if active_res is not None and active_res > curr_c:
-            if abs(curr_c - active_res) <= abs(curr_c - active_sup):
-                is_blocked_by_d_res = True
-            elif (active_res - curr_c) / active_res * 100 <= 3.0:
-                is_blocked_by_d_res = True
-        if not is_blocked_by_d_res and w_res is not None and w_res > curr_w_c:
-            if (w_res - curr_w_c) / w_res * 100 <= 3.0:
-                is_blocked_by_d_res = True
-
-        if near_d_bottom and d_buy_more_than_sell and not is_blocked_by_d_res:
-            desc = f"Hộp xanh ngày {active_sup:.1f} (+{pct_from_d_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {d_box_buy_pct:.0f}% > Sell {100-d_box_buy_pct:.0f}% (Tuần Mua {w_buy_pct:.0f}%)"
-            return True, {
-                "type": "Gần Đáy Hộp Xanh Ngày",
-                "tag": "Gần Đáy Hộp Xanh Ngày",
-                "res_level": round(float(active_sup), 2),
-                "pct": round(float(pct_from_d_bot), 2),
-                "timing": "Đáy hộp xanh Ngày",
-                "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
-                "buy_vol_pct": round(float(d_box_buy_pct), 1),
-                "vol_surge": round(float(vol_surge), 2),
-                "desc": desc
-            }
+    # TH3: GẦN ĐÁY HỘP XANH NGÀY (CHUẨN CHARTPRIME 1D)
+    if cp_d and cp_d["green_boxes"]:
+        if is_green_week and is_green_day and (w_buy_pct >= 45.0):
+            candidates_d = sorted(cp_d["green_boxes"], key=lambda x: abs(curr_c - x[0]))
+            for d_bot, _d_top, d_bar, _d_kind in candidates_d:
+                pct_from_d_bot = ((curr_c - d_bot) / d_bot) * 100
+                if not (0.0 <= pct_from_d_bot <= 3.5):
+                    continue
+                d_box_buy_v = float(np.sum(v[d_bar:][c[d_bar:] >= o[d_bar:]]))
+                d_box_sell_v = float(np.sum(v[d_bar:][c[d_bar:] < o[d_bar:]]))
+                d_box_tot_v = d_box_buy_v + d_box_sell_v
+                d_box_buy_pct = (d_box_buy_v / d_box_tot_v * 100) if d_box_tot_v > 0 else 50.0
+                if not (d_box_buy_v > d_box_sell_v and d_box_buy_pct > 50.0):
+                    continue
+                if _is_blocked_by_red_boxes(curr_c, d_bot, cp_d["red_boxes"]):
+                    continue
+                if cp_w and _is_blocked_by_red_boxes(curr_w_c, d_bot, cp_w["red_boxes"]):
+                    continue
+                desc = f"Hộp xanh ngày {d_bot:.1f} (+{pct_from_d_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {d_box_buy_pct:.0f}% > Sell {100-d_box_buy_pct:.0f}% (Tuần Mua {w_buy_pct:.0f}%)"
+                return True, {
+                    "type": "Gần Đáy Hộp Xanh Ngày",
+                    "tag": "Gần Đáy Hộp Xanh Ngày",
+                    "res_level": round(float(d_bot), 2),
+                    "pct": round(float(pct_from_d_bot), 2),
+                    "timing": "Đáy hộp xanh Ngày",
+                    "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
+                    "buy_vol_pct": round(float(d_box_buy_pct), 1),
+                    "vol_surge": round(float(vol_surge), 2),
+                    "desc": desc
+                }
 
     return False, {}
 
@@ -357,12 +444,12 @@ class TradingViewScreener:
     def fetch_all_daily_bars(self, symbols):
         """Tải dữ liệu nến ngày đồng thời (parallel) từ hệ thống DChart"""
         now = int(time.time())
-        from_t = now - 120 * 86400
+        from_t = now - 2500 * 86400
 
         def _fetch_one(sym):
             url = f"https://dchart-api.vndirect.com.vn/dchart/history?symbol={sym}&resolution=D&from={from_t}&to={now}"
             try:
-                r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=5)
+                r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=7)
                 d = r.json()
                 if d.get("s") == "ok" and len(d.get("c", [])) >= 25:
                     return sym, d
@@ -440,10 +527,11 @@ class TradingViewScreener:
             print(f"✅ Đã nhận phản hồi từ TradingView: {len(items)} mã niêm yết.")
 
             active_symbols = [
-                it["d"][0] for it in items 
-                if len(it.get("d", [])) >= 5 and it["d"][0] and it["d"][4] and it["d"][4] >= 10000
+                it["d"][0] for it in items
+                if len(it.get("d", [])) >= 28 and it["d"][0] and it["d"][4] and it["d"][4] >= 10000
+                and _is_month_buy_candle(it["d"][24], it["d"][25], it["d"][26], it["d"][27])
             ]
-            print(f"⚡ Đang phân tích chỉ báo Volume-Trend OB & SR Breaks/Đáy Hộp Xanh cho {len(active_symbols)} mã có thanh khoản...")
+            print(f"⚡ Đang phân tích chỉ báo Volume-Trend OB & ChartPrime High Volume Boxes cho {len(active_symbols)} mã nến tháng xanh...")
             daily_bars_map = self.fetch_all_daily_bars(active_symbols)
 
             records = []
@@ -474,15 +562,7 @@ class TradingViewScreener:
                 o_m, c_m, chg_m, rec_m = d[24], d[25], d[26], d[27]
 
                 # 0. ĐIỀU KIỆN LỌC CHUNG CHO CẢ 3 TRƯỜNG HỢP: NẾN THÁNG PHẢI LÀ NẾN MUA
-                is_month_buy = False
-                if o_m is not None and c_m is not None:
-                    is_month_buy = (c_m >= o_m) or (chg_m is not None and chg_m >= 0) or (rec_m is not None and rec_m >= 0.1)
-                elif chg_m is not None:
-                    is_month_buy = (chg_m >= 0) or (rec_m is not None and rec_m >= 0.1)
-                elif rec_m is not None:
-                    is_month_buy = (rec_m >= 0.1)
-
-                if not is_month_buy:
+                if not _is_month_buy_candle(o_m, c_m, chg_m, rec_m):
                     continue  # Bỏ qua ngay lập tức nếu nến tháng không phải nến mua
 
                 month_candle_desc = f"🟢 Mua ({chg_m:+.1f}%)" if chg_m is not None else "🟢 Mua"
