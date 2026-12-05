@@ -15,11 +15,22 @@ import pandas as pd
 import numpy as np
 import requests
 import time
+import importlib
 import json
 import os
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 from requests.adapters import HTTPAdapter
+
+import tv_screener_realtime
+
+# Đảm bảo Streamlit Cloud nạp lại module phụ khi git pull hot-reload mà không reboot process
+_tv_mod_file = getattr(tv_screener_realtime, "__file__", None)
+if _tv_mod_file and os.path.exists(_tv_mod_file):
+    _tv_mod_mtime = os.path.getmtime(_tv_mod_file)
+    if getattr(tv_screener_realtime, "_loaded_mtime", None) != _tv_mod_mtime:
+        importlib.reload(tv_screener_realtime)
+        tv_screener_realtime._loaded_mtime = _tv_mod_mtime
 
 from tv_screener_realtime import (
     VN_TZ,
