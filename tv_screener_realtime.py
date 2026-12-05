@@ -12,6 +12,11 @@ Tiêu chí lọc:
    - Kết hợp 2 chỉ báo: Volume- Trend Order Block Engine & SR Breaks and Resets.
    - Điều kiện: Cổ phiếu theo Ngày (1D) đang ở điểm BREAK RES hoặc GẦN ĐÁY HỘP XANH CÓ XU HƯỚNG ĐI LÊN,
      xu hướng thuận từ Trend Engine / Order Block và khối lượng xác nhận.
+4. ĐIỀU KIỆN 4 (SẮP BREAK RES - CẢNH BÁO SỚM):
+   - Chưa Break Res ở phiên hiện tại nhưng đang tích lũy trong Hộp Đỏ kháng cự ChartPrime (1D)
+     hoặc cách mép trên Hộp Đỏ (res_lv1) <= 3.0%.
+   - Đồng thuận tăng: Nến Tuần & Ngày xanh, MACD > Signal trên cả khung Tuần (1W) & Ngày (1D),
+     tỷ lệ Mua tuần >= 55%, Mua 5 phiên gần nhất >= 60%, và khối lượng TB 5 phiên >= 0.85x TB 20 phiên.
 """
 
 import sys
@@ -215,6 +220,68 @@ def _is_blocked_by_red_boxes(price, box_bot, red_boxes):
                 return True
     return False
 
+def _calc_ema_macd(close_series):
+    """Tính MACD (12, 26, 9) từ chuỗi giá đóng cửa."""
+    s = pd.Series(close_series, dtype=float)
+    ema12 = s.ewm(span=12, adjust=False).mean()
+    ema26 = s.ewm(span=26, adjust=False).mean()
+    macd = ema12 - ema26
+    signal = macd.ewm(span=9, adjust=False).mean()
+    hist = macd - signal
+    return macd.values, signal.values, hist.values
+
+def _calc_weekly_stats(o, h, l, c, v, t):
+    """Tổng hợp nến Tuần (1W) và tỷ lệ khối lượng Mua trong tuần từ dữ liệu Ngày."""
+    n = len(c)
+    curr_w_c = float(c[-1])
+    curr_w_o = float(o[-1])
+    w_buy_pct = 50.0
+    prev_w_buy_pct = 50.0
+    df_d = None
+    df_w = None
+
+    if t and len(t) == n and n >= 35:
+        try:
+            df_d = pd.DataFrame({'c': c, 'h': h, 'l': l, 'o': o, 'v': v, 't': pd.to_datetime(t, unit='s')}).set_index('t')
+            df_d['buy_v'] = np.where(df_d['c'] > df_d['o'], df_d['v'], 0.0)
+            df_d['sell_v'] = np.where(df_d['c'] < df_d['o'], df_d['v'], 0.0)
+            df_w = df_d.resample('W-FRI').agg({
+                'o': 'first', 'h': 'max', 'l': 'min', 'c': 'last', 'v': 'sum',
+                'buy_v': 'sum', 'sell_v': 'sum'
+            }).dropna(subset=['c'])
+            if len(df_w) >= 1:
+                curr_w_c = float(df_w['c'].iloc[-1])
+                curr_w_o = float(df_w['o'].iloc[-1])
+
+            dt_last = datetime.fromtimestamp(t[-1])
+            start_of_week = (dt_last - timedelta(days=dt_last.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+            start_of_week_ts = int(start_of_week.timestamp())
+            week_indices = [idx for idx, ts in enumerate(t) if ts >= start_of_week_ts]
+            if not week_indices:
+                week_indices = [n - 1]
+            w_buy_v = sum(v[idx] for idx in week_indices if c[idx] > o[idx])
+            w_tot_v = sum(v[idx] for idx in week_indices)
+            w_buy_pct = (w_buy_v / w_tot_v * 100.0) if w_tot_v > 0 else 50.0
+
+            prev_week_indices = [idx for idx in week_indices if idx < n - 1]
+            if prev_week_indices:
+                prev_w_buy_v = sum(v[idx] for idx in prev_week_indices if c[idx] > o[idx])
+                prev_w_tot_v = sum(v[idx] for idx in prev_week_indices)
+                prev_w_buy_pct = (prev_w_buy_v / prev_w_tot_v * 100.0) if prev_w_tot_v > 0 else 50.0
+            elif len(df_w) >= 2 and df_w['v'].iloc[-2] > 0:
+                prev_w_buy_pct = float(df_w['buy_v'].iloc[-2]) / float(df_w['v'].iloc[-2]) * 100.0
+        except Exception:
+            pass
+
+    return {
+        "df_d": df_d,
+        "df_w": df_w,
+        "curr_w_c": curr_w_c,
+        "curr_w_o": curr_w_o,
+        "w_buy_pct": w_buy_pct,
+        "prev_w_buy_pct": prev_w_buy_pct,
+    }
+
 def check_condition_3_break_or_retest(bars):
     """
     Kiểm tra ĐIỀU KIỆN 3: Kết hợp Volume-Trend Order Block Engine &
@@ -268,54 +335,19 @@ def check_condition_3_break_or_retest(bars):
 
     # --- 3. TÍNH TOÁN DỮ LIỆU NẾN TUẦN (1W) & HỘP XANH CHARTPRIME TRÊN KHUNG TUẦN ---
     t = bars.get('t', [])
+    w_stats = _calc_weekly_stats(o, h, l, c, v, t)
+    df_d = w_stats["df_d"]
+    df_w = w_stats["df_w"]
+    curr_w_c = w_stats["curr_w_c"]
+    curr_w_o = w_stats["curr_w_o"]
+    w_buy_pct = w_stats["w_buy_pct"]
+    prev_w_buy_pct = w_stats["prev_w_buy_pct"]
     cp_w = None
-    df_d = None
-    df_w = None
-    curr_w_c = c[-1]
-    curr_w_o = o[-1]
-    w_buy_pct = 50.0
-    prev_w_buy_pct = 50.0
-
-    if t and len(t) == n and n >= 35:
-        try:
-            df_d = pd.DataFrame({'c': c, 'h': h, 'l': l, 'o': o, 'v': v, 't': pd.to_datetime(t, unit='s')}).set_index('t')
-            df_d['buy_v'] = np.where(df_d['c'] > df_d['o'], df_d['v'], 0.0)
-            df_d['sell_v'] = np.where(df_d['c'] < df_d['o'], df_d['v'], 0.0)
-            df_w = df_d.resample('W-FRI').agg({
-                'o': 'first', 'h': 'max', 'l': 'min', 'c': 'last', 'v': 'sum',
-                'buy_v': 'sum', 'sell_v': 'sum'
-            }).dropna(subset=['c'])
-            c_w, h_w, l_w, o_w, v_w = df_w['c'].values, df_w['h'].values, df_w['l'].values, df_w['o'].values, df_w['v'].values
-            buy_v_w = df_w['buy_v'].values
-            n_w = len(c_w)
-
-            if n_w >= 1:
-                curr_w_c = float(c_w[-1])
-                curr_w_o = float(o_w[-1])
-            if n_w >= 205:
-                cp_w = _calc_chartprime_sr_boxes(o_w, h_w, l_w, c_w, v_w, lookback=20, vol_len=2, box_width=1.0)
-
-            # Tính khối lượng mua vs bán trong tuần (tính đến hôm nay và đến hết hôm qua)
-            dt_last = datetime.fromtimestamp(t[-1])
-            start_of_week = dt_last - timedelta(days=dt_last.weekday())
-            start_of_week = start_of_week.replace(hour=0, minute=0, second=0, microsecond=0)
-            start_of_week_ts = int(start_of_week.timestamp())
-            week_indices = [idx for idx, ts in enumerate(t) if ts >= start_of_week_ts]
-            if not week_indices:
-                week_indices = [n - 1]
-            w_buy_v = sum(v[idx] for idx in week_indices if c[idx] > o[idx])
-            w_tot_v = sum(v[idx] for idx in week_indices)
-            w_buy_pct = (w_buy_v / w_tot_v * 100) if w_tot_v > 0 else 50.0
-
-            prev_week_indices = [idx for idx in week_indices if idx < n - 1]
-            if prev_week_indices:
-                prev_w_buy_v = sum(v[idx] for idx in prev_week_indices if c[idx] > o[idx])
-                prev_w_tot_v = sum(v[idx] for idx in prev_week_indices)
-                prev_w_buy_pct = (prev_w_buy_v / prev_w_tot_v * 100) if prev_w_tot_v > 0 else 50.0
-            elif n_w >= 2 and v_w[-2] > 0:
-                prev_w_buy_pct = float(buy_v_w[-2]) / float(v_w[-2]) * 100
-        except Exception:
-            pass
+    if df_w is not None and len(df_w) >= 205:
+        cp_w = _calc_chartprime_sr_boxes(
+            df_w['o'].values, df_w['h'].values, df_w['l'].values, df_w['c'].values, df_w['v'].values,
+            lookback=20, vol_len=2, box_width=1.0
+        )
 
     curr_c = float(c[-1])
     curr_o = float(o[-1])
@@ -416,6 +448,146 @@ def check_condition_3_break_or_retest(bars):
                 }
 
     return False, {}
+
+def check_condition_4_near_break_res(bars, m_w=None, s_w=None, m_d=None, s_d=None):
+    """
+    Kiểm tra ĐIỀU KIỆN 4 (SẮP BREAK RES - CẢNH BÁO SỚM):
+    Nhận diện các cổ phiếu đang nén lực sát/bên trong Hộp Đỏ kháng cự ChartPrime (1D)
+    tương tự trạng thái FRT ngày 03/12/2026 trước khi bứt phá ngày 04/12/2026:
+    1. Chưa Break Res ở phiên hiện tại.
+    2. Có Hộp Đỏ kháng cự ChartPrime (res_flip) đang hoạt động:
+       - Giá đóng cửa hiện tại đã chui vào trong Hộp Đỏ (curr_c >= res_bot), HOẶC
+       - Cách mép trên Hộp Đỏ (res_top = res_lv1) <= 3.0%.
+    3. Nến Tuần (1W) xanh và Nến Ngày (1D) xanh (hoặc giữ giá tham chiếu xanh).
+    4. Động lượng MACD đồng thuận: MACD > Signal trên cả khung Tuần (1W) và Ngày (1D).
+    5. Dòng tiền & Khối lượng xác nhận:
+       - Tỷ lệ Mua trong tuần >= 55% và Mua 5 phiên gần nhất >= 60%.
+       - Khối lượng TB 5 phiên >= 0.85x TB 20 phiên.
+    """
+    if not bars or 'c' not in bars:
+        return False, {}
+
+    c = np.array(bars['c'], dtype=float)
+    h = np.array(bars['h'], dtype=float)
+    l = np.array(bars['l'], dtype=float)
+    o = np.array(bars['o'], dtype=float)
+    v = np.array(bars['v'], dtype=float)
+    n = len(c)
+    if n < 205:
+        return False, {}
+
+    cp_d = _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0)
+    if not cp_d or cp_d["break_res_now"] or not cp_d["red_boxes"]:
+        return False, {}
+
+    curr_c = float(c[-1])
+    curr_o = float(o[-1])
+    prev_c = float(c[-2])
+    curr_v = float(v[-1])
+
+    target_box = None
+    for rb_bot, rb_top, rb_bar, rb_kind in cp_d["red_boxes"]:
+        if rb_kind != "res_flip" or curr_c > rb_top:
+            continue
+        dist_top_pct = (rb_top - curr_c) / curr_c * 100.0
+        inside_box = (curr_c >= rb_bot)
+        if inside_box or dist_top_pct <= 3.0:
+            if target_box is None or dist_top_pct < target_box["dist_top_pct"]:
+                target_box = {
+                    "res_bot": float(rb_bot),
+                    "res_top": float(rb_top),
+                    "rb_bar": int(rb_bar),
+                    "dist_top_pct": float(dist_top_pct),
+                    "inside_box": inside_box,
+                }
+    if target_box is None:
+        return False, {}
+
+    t = bars.get('t', [])
+    w_stats = _calc_weekly_stats(o, h, l, c, v, t)
+    df_w = w_stats["df_w"]
+    is_green_week = (w_stats["curr_w_c"] > w_stats["curr_w_o"])
+    is_green_day = (curr_c > curr_o) or (curr_c == curr_o and curr_c >= prev_c)
+    if not (is_green_week and is_green_day):
+        return False, {}
+
+    if m_d is None or s_d is None:
+        md_arr, sd_arr, _ = _calc_ema_macd(c)
+        m_d_val, s_d_val = float(md_arr[-1]), float(sd_arr[-1])
+    else:
+        m_d_val, s_d_val = float(m_d), float(s_d)
+
+    if m_w is None or s_w is None:
+        if df_w is None or len(df_w) < 5:
+            return False, {}
+        mw_arr, sw_arr, _ = _calc_ema_macd(df_w['c'].values)
+        m_w_val, s_w_val = float(mw_arr[-1]), float(sw_arr[-1])
+    else:
+        m_w_val, s_w_val = float(m_w), float(s_w)
+
+    if not (m_d_val > s_d_val and m_w_val > s_w_val):
+        return False, {}
+
+    w_buy_pct = w_stats["w_buy_pct"]
+    tot_v5 = float(np.sum(v[-5:]))
+    buy_v5 = float(np.sum(v[-5:][c[-5:] > o[-5:]]))
+    buy5_pct = (buy_v5 / tot_v5 * 100.0) if tot_v5 > 0 else 0.0
+
+    avg_v20 = float(np.mean(v[-20:])) if n >= 20 else float(np.mean(v))
+    avg_v5 = float(np.mean(v[-5:]))
+    vol_x20 = (curr_v / avg_v20) if avg_v20 > 0 else 0.0
+    vol5_x20 = (avg_v5 / avg_v20) if avg_v20 > 0 else 0.0
+
+    if not (w_buy_pct >= 55.0 and buy5_pct >= 60.0 and vol5_x20 >= 0.85):
+        return False, {}
+
+    zone_label = "Trong Hộp Đỏ" if target_box["inside_box"] else "Sát Hộp Đỏ"
+    res_bot = target_box["res_bot"]
+    res_top = target_box["res_top"]
+    dist_top = target_box["dist_top_pct"]
+    desc = (
+        f"{zone_label} {res_bot:.1f}–{res_top:.1f} (Còn -{dist_top:.1f}% vượt Res), "
+        f"Tuần & Ngày xanh, Mua5 {buy5_pct:.0f}% / Tuần {w_buy_pct:.0f}%, Vol5 x{vol5_x20:.1f}"
+    )
+    return True, {
+        "type": "Sắp Break Res",
+        "zone": zone_label,
+        "res_bot": round(res_bot, 2),
+        "res_top": round(res_top, 2),
+        "dist_top_pct": round(dist_top, 2),
+        "inside_box": target_box["inside_box"],
+        "w_buy_pct": round(float(w_buy_pct), 1),
+        "buy5_pct": round(float(buy5_pct), 1),
+        "vol_x20": round(float(vol_x20), 2),
+        "vol5_x20": round(float(vol5_x20), 2),
+        "desc": desc,
+    }
+
+def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break=False):
+    """Phân loại nhãn ĐK Lọc, khóa lọc và thứ hạng ưu tiên thống nhất cho CLI & Web."""
+    if cond_old and cond_new and cond_sr_ob:
+        return f"🌟 Cả 3 ĐK ({sr_ob_type})", "all_3", 1
+    if cond_new and cond_sr_ob:
+        return f"🔥 ĐK mới + {sr_ob_type}", "new_sr", 2
+    if cond_old and cond_sr_ob:
+        return f"⚡ ĐK cũ + {sr_ob_type}", "old_sr", 3
+    if cond_old and cond_new and cond_near_break:
+        return "🎯 ĐK cũ/mới + Sắp Break Res", "old_new_near", 4
+    if cond_new and cond_near_break:
+        return "🚀 ĐK mới + Sắp Break Res", "new_near", 5
+    if cond_old and cond_near_break:
+        return "🚀 ĐK cũ + Sắp Break Res", "old_near", 6
+    if cond_old and cond_new:
+        return "🟢 Cả 2 ĐK cũ/mới", "old_new", 7
+    if cond_sr_ob:
+        return f"🟣 ĐK 3 ({sr_ob_type})", "sr_only", 8
+    if cond_near_break:
+        return "🟡 ĐK 4 (Sắp Break Res)", "near_only", 9
+    if cond_new:
+        return "🔵 ĐK mới", "new", 10
+    if cond_old:
+        return "🟠 ĐK cũ", "old", 11
+    return None, "", 99
 
 class TradingViewScreener:
     def __init__(self, username="quanvcb@gmail.com", password="Quochien@2021"):
@@ -614,6 +786,8 @@ class TradingViewScreener:
                 cond_sr_ob = False
                 sr_ob_type = ""
                 sr_ob_detail = ""
+                cond_near_break = False
+                near_break_detail = ""
                 bars = daily_bars_map.get(symbol)
                 if bars:
                     is_match, info = check_condition_3_break_or_retest(bars)
@@ -621,38 +795,19 @@ class TradingViewScreener:
                         cond_sr_ob = True
                         sr_ob_type = info.get("type", "")
                         sr_ob_detail = info.get("desc", "")
+                    # 4. KIỂM TRA ĐIỀU KIỆN 4: Cổ phiếu SẮP BREAK RES (đang nén lực trong/sát Hộp Đỏ)
+                    is_near, near_info = check_condition_4_near_break_res(
+                        bars, m_w=m_w, s_w=s_w, m_d=m_d, s_d=s_d
+                    )
+                    if is_near:
+                        cond_near_break = True
+                        near_break_detail = near_info.get("desc", "")
 
                 # Phân loại nhãn vào cột 'ĐK Lọc'
-                filter_cond_key = ""
-                if cond_old and cond_new and cond_sr_ob:
-                    filter_cond_label = f"🌟 Cả 3 ĐK ({sr_ob_type})"
-                    filter_cond_key = "all_3"
-                    cond_rank = 1
-                elif cond_new and cond_sr_ob:
-                    filter_cond_label = f"🔥 ĐK mới + {sr_ob_type}"
-                    filter_cond_key = "new_sr"
-                    cond_rank = 2
-                elif cond_old and cond_sr_ob:
-                    filter_cond_label = f"⚡ ĐK cũ + {sr_ob_type}"
-                    filter_cond_key = "old_sr"
-                    cond_rank = 3
-                elif cond_old and cond_new:
-                    filter_cond_label = "🟢 Cả 2 ĐK cũ/mới"
-                    filter_cond_key = "old_new"
-                    cond_rank = 4
-                elif cond_sr_ob:
-                    filter_cond_label = f"🟣 ĐK 3 ({sr_ob_type})"
-                    filter_cond_key = "sr_only"
-                    cond_rank = 5
-                elif cond_new:
-                    filter_cond_label = "🔵 ĐK mới"
-                    filter_cond_key = "new"
-                    cond_rank = 6
-                elif cond_old:
-                    filter_cond_label = "🟠 ĐK cũ"
-                    filter_cond_key = "old"
-                    cond_rank = 7
-                else:
+                filter_cond_label, filter_cond_key, cond_rank = classify_filter_conditions(
+                    cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break
+                )
+                if filter_cond_label is None:
                     continue  # Không thỏa mãn điều kiện nào thì bỏ qua
 
                 tv_link = f"https://vn.tradingview.com/chart/xKsA49eB/?symbol=HOSE:{symbol}"
@@ -665,11 +820,13 @@ class TradingViewScreener:
                     "cond_rank": cond_rank,
                     "is_sr": cond_sr_ob,
                     "sr_type": sr_ob_type,
+                    "is_near_break": cond_near_break,
                     "is_new": cond_new,
                     "is_old": cond_old,
                     "_cond_rank": cond_rank,
                     "Xếp hạng kỹ thuật": rec_str,
                     "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
+                    "Chi tiết ĐK 4 (Sắp Break Res)": near_break_detail if near_break_detail else "Chưa xuất hiện",
                     "Đánh giá MA / Dao động": ma_osc_desc,
                     "Link TradingView": tv_link,
                     "Xem Biểu đồ TV": tv_link,
@@ -721,6 +878,8 @@ def main():
     print("                        Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.")
     print("   3. [ĐIỀU KIỆN 3 (MỚI)]: Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets")
     print("                           -> Tìm cổ phiếu đang ở điểm BREAK RES hoặc GẦN ĐÁY HỘP XANH ĐÃ HÌNH THÀNH (Khung Tuần 1W & Ngày 1D, Nến tuần & ngày xanh, Tổng Buy từ ngày tạo hộp > 50%).")
+    print("   4. [ĐIỀU KIỆN 4 (SẮP BREAK RES)]: Cổ phiếu chưa Break Res nhưng đang nén lực trong/sát Hộp Đỏ (<= 3.0% tới mép trên),")
+    print("                                      Nến Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua tuần >= 55%, Mua 5 phiên >= 60%, Vol5 >= 0.85x.")
     print("=" * 110)
 
     screener = TradingViewScreener()
@@ -742,6 +901,7 @@ def main():
         "ĐK Lọc",
         "Nến Tháng",
         "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)",
+        "Chi tiết ĐK 4 (Sắp Break Res)",
         "Xếp hạng kỹ thuật", 
         "Giá (VNĐ)", 
         "Thay đổi (%)", 
@@ -752,11 +912,12 @@ def main():
     print("-" * 130)
 
     # Thống kê số lượng
-    c_br = len(df_result[df_result["ĐK Lọc"].str.contains("Break Res")])
-    c_box = len(df_result[df_result["ĐK Lọc"].str.contains("Đáy Hộp Xanh")])
-    c_new = len(df_result[df_result["ĐK Lọc"].str.contains("ĐK mới")])
-    c_old = len(df_result[df_result["ĐK Lọc"].str.contains("ĐK cũ")])
-    print(f"\n📊 Thống kê: {len(df_result)} tổng mã | {c_br} mã Break Res | {c_box} mã Gần Đáy Hộp Xanh | {c_new} mã ĐK mới | {c_old} mã ĐK cũ.")
+    c_br = len(df_result[(df_result["is_sr"] == True) & (df_result["sr_type"] == "Break Res")])
+    c_near = len(df_result[df_result["is_near_break"] == True])
+    c_box = len(df_result[(df_result["is_sr"] == True) & (df_result["sr_type"].str.contains("Đáy Hộp Xanh", na=False))])
+    c_new = len(df_result[df_result["is_new"] == True])
+    c_old = len(df_result[df_result["is_old"] == True])
+    print(f"\n📊 Thống kê: {len(df_result)} tổng mã | {c_br} mã Break Res | {c_near} mã Sắp Break Res (ĐK 4) | {c_box} mã Gần Đáy Hộp Xanh | {c_new} mã ĐK mới | {c_old} mã ĐK cũ.")
 
     output_csv = "ket_qua_loc_tradingview.csv"
     df_result.to_csv(output_csv, index=False, encoding="utf-8-sig")

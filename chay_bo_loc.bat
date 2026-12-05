@@ -8,6 +8,8 @@ echo   - ĐK 2 (Mới): Tuần MACD Xanh > Cam hướng lên, Hist đổi màu.
 echo                 Ngày Hist đổi màu, MACD Xanh hướng lên Cam.
 echo   - ĐK 3 (MỚI): Volume-Trend Order Block Engine + SR Breaks and Resets
 echo                 (Tìm các cổ phiếu theo Ngày đang ở điểm Break Res bứt phá kháng cự)
+echo   - ĐK 4 (SẮP BREAK RES): Cảnh báo sớm cổ phiếu đang nén lực trong/sát Hộp Đỏ (<= 3%%),
+echo                           Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua >= 55-60%%.
 echo ===================================================================================
 echo.
 echo [1] Chạy Web Dashboard trực tuyến (Giao diện Web Streamlit)
