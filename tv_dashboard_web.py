@@ -217,15 +217,16 @@ def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1
     }
 
 def _calc_box_volume(o_arr, c_arr, v_arr):
-    """Tính tổng khối lượng Buy/Sell của toàn bộ nến từ ngày tạo hộp đến hiện tại."""
+    """Tính tổng khối lượng Buy (nến tăng thực sự c > o) vs tổng khối lượng từ ngày tạo hộp."""
     cnt = len(v_arr)
     if cnt == 0:
-        return 0.0, 0.0, 50.0, 0
-    buy_v = float(np.sum(v_arr[c_arr >= o_arr]))
+        return 0.0, 0.0, 0.0, 0.0, 0
+    buy_v = float(np.sum(v_arr[c_arr > o_arr]))
     sell_v = float(np.sum(v_arr[c_arr < o_arr]))
-    tot_v = buy_v + sell_v
-    buy_pct = (buy_v / tot_v * 100.0) if tot_v > 0 else 50.0
-    return buy_v, sell_v, buy_pct, cnt
+    tot_v = float(np.sum(v_arr))
+    buy_pct = (buy_v / tot_v * 100.0) if tot_v > 0 else 0.0
+    sell_pct = (sell_v / tot_v * 100.0) if tot_v > 0 else 0.0
+    return buy_v, sell_v, buy_pct, sell_pct, cnt
 
 def _is_blocked_by_red_boxes(price, box_bot, red_boxes):
     """Kiểm tra giá có đang nằm quá sát phía dưới Hộp Đỏ kháng cự không."""
@@ -301,7 +302,7 @@ def check_condition_3_break_or_retest(bars):
     if t and len(t) == n and n >= 35:
         try:
             df_d = pd.DataFrame({'c': c, 'h': h, 'l': l, 'o': o, 'v': v, 't': pd.to_datetime(t, unit='s')}).set_index('t')
-            df_d['buy_v'] = np.where(df_d['c'] >= df_d['o'], df_d['v'], 0.0)
+            df_d['buy_v'] = np.where(df_d['c'] > df_d['o'], df_d['v'], 0.0)
             df_d['sell_v'] = np.where(df_d['c'] < df_d['o'], df_d['v'], 0.0)
             df_w = df_d.resample('W-FRI').agg({
                 'o': 'first', 'h': 'max', 'l': 'min', 'c': 'last', 'v': 'sum',
@@ -325,13 +326,13 @@ def check_condition_3_break_or_retest(bars):
             week_indices = [idx for idx, ts in enumerate(t) if ts >= start_of_week_ts]
             if not week_indices:
                 week_indices = [n - 1]
-            w_buy_v = sum(v[idx] for idx in week_indices if c[idx] >= o[idx])
+            w_buy_v = sum(v[idx] for idx in week_indices if c[idx] > o[idx])
             w_tot_v = sum(v[idx] for idx in week_indices)
             w_buy_pct = (w_buy_v / w_tot_v * 100) if w_tot_v > 0 else 50.0
 
             prev_week_indices = [idx for idx in week_indices if idx < n - 1]
             if prev_week_indices:
-                prev_w_buy_v = sum(v[idx] for idx in prev_week_indices if c[idx] >= o[idx])
+                prev_w_buy_v = sum(v[idx] for idx in prev_week_indices if c[idx] > o[idx])
                 prev_w_tot_v = sum(v[idx] for idx in prev_week_indices)
                 prev_w_buy_pct = (prev_w_buy_v / prev_w_tot_v * 100) if prev_w_tot_v > 0 else 50.0
             elif n_w >= 2 and v_w[-2] > 0:
@@ -362,8 +363,8 @@ def check_condition_3_break_or_retest(bars):
             "desc": desc
         }
 
-    is_green_week = (curr_w_c >= curr_w_o)
-    is_green_day = (curr_c >= curr_o)
+    is_green_week = (curr_w_c > curr_w_o)
+    is_green_day = (curr_c > curr_o)
     w_buy_pct_up = (w_buy_pct > prev_w_buy_pct) or (w_buy_pct == 100.0 and prev_w_buy_pct == 100.0 and curr_v > 0)
 
     # TH2: GẦN ĐÁY HỘP XANH TUẦN (CHUẨN CHARTPRIME 1W)
@@ -382,17 +383,17 @@ def check_condition_3_break_or_retest(bars):
                     idx_fn = np.argmin if w_kind == "sup" else np.argmax
                     w_box_day_ts = df_d_week.index[int(idx_fn(df_d_week['c'].values))]
                     df_d_box = df_d[df_d.index >= w_box_day_ts]
-                    box_buy_v, box_sell_v, box_buy_pct, box_bar_cnt = _calc_box_volume(
+                    box_buy_v, box_sell_v, box_buy_pct, box_sell_pct, box_bar_cnt = _calc_box_volume(
                         df_d_box['o'].values, df_d_box['c'].values, df_d_box['v'].values
                     )
                 else:
-                    box_buy_v, box_sell_v, box_buy_pct, box_bar_cnt = 0.0, 0.0, 50.0, 0
+                    box_buy_v, box_sell_v, box_buy_pct, box_sell_pct, box_bar_cnt = 0.0, 0.0, 0.0, 0.0, 0
                 if not (box_bar_cnt > 0 and box_buy_v > box_sell_v and box_buy_pct > 50.0):
                     continue
                 if _is_blocked_by_red_boxes(curr_w_c, w_bot, cp_w["red_boxes"]):
                     continue
                 w_date = df_w.index[w_bar].strftime("%d/%m/%Y")
-                desc = f"Đáy hộp xanh tuần {w_bot:.1f} (Vùng {w_bot:.1f}–{w_top:.1f}, tạo {w_date}, +{pct_from_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {box_buy_pct:.0f}% > Sell {100-box_buy_pct:.0f}% ({box_bar_cnt} phiên, Tuần Mua {prev_w_buy_pct:.0f}% ➔ {w_buy_pct:.0f}%)"
+                desc = f"Đáy hộp xanh tuần {w_bot:.1f} (Vùng {w_bot:.1f}–{w_top:.1f}, tạo {w_date}, +{pct_from_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {box_buy_pct:.0f}% > Sell {box_sell_pct:.0f}% ({box_bar_cnt} phiên, Tuần Mua {prev_w_buy_pct:.0f}% ➔ {w_buy_pct:.0f}%)"
                 return True, {
                     "type": "Gần Đáy Hộp Xanh Tuần",
                     "tag": "Gần Đáy Hộp Xanh Tuần",
@@ -413,7 +414,7 @@ def check_condition_3_break_or_retest(bars):
                 pct_from_d_bot = ((curr_c - d_bot) / d_bot) * 100
                 if not (0.0 <= pct_from_d_bot <= 3.5):
                     continue
-                d_box_buy_v, d_box_sell_v, d_box_buy_pct, d_box_cnt = _calc_box_volume(
+                d_box_buy_v, d_box_sell_v, d_box_buy_pct, d_box_sell_pct, d_box_cnt = _calc_box_volume(
                     o[d_bar:], c[d_bar:], v[d_bar:]
                 )
                 if not (d_box_cnt > 0 and d_box_buy_v > d_box_sell_v and d_box_buy_pct > 50.0):
@@ -424,7 +425,7 @@ def check_condition_3_break_or_retest(bars):
                     continue
                 d_date = datetime.fromtimestamp(t[d_bar]).strftime("%d/%m/%Y") if (t and d_bar < len(t)) else ""
                 d_date_str = f", tạo {d_date}" if d_date else ""
-                desc = f"Đáy hộp xanh ngày {d_bot:.1f} (Vùng {d_bot:.1f}–{d_top:.1f}{d_date_str}, +{pct_from_d_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {d_box_buy_pct:.0f}% > Sell {100-d_box_buy_pct:.0f}% ({d_box_cnt} phiên, Tuần Mua {w_buy_pct:.0f}%)"
+                desc = f"Đáy hộp xanh ngày {d_bot:.1f} (Vùng {d_bot:.1f}–{d_top:.1f}{d_date_str}, +{pct_from_d_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {d_box_buy_pct:.0f}% > Sell {d_box_sell_pct:.0f}% ({d_box_cnt} phiên, Tuần Mua {w_buy_pct:.0f}%)"
                 return True, {
                     "type": "Gần Đáy Hộp Xanh Ngày",
                     "tag": "Gần Đáy Hộp Xanh Ngày",
