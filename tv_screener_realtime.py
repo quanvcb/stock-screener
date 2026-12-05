@@ -24,8 +24,10 @@ import time
 import requests
 import pandas as pd
 import numpy as np
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
+
+VN_TZ = timezone(timedelta(hours=7))
 
 def rating_to_text(val):
     if val is None:
@@ -76,14 +78,31 @@ def _pine_rma(series, length):
         out[i] = alpha * arr[i] + (1.0 - alpha) * out[i - 1]
     return out
 
-def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0):
+def _build_cp_snapshot(break_res_now, break_res_lv, sup_bar, sup_lv, sup_lv1, sup_is_green, res_bar, res_lv, res_lv1, res_is_green):
+    green_boxes = []
+    red_boxes = []
+    if sup_bar is not None and not np.isnan(sup_lv1):
+        box_entry = (float(sup_lv1), float(sup_lv), int(sup_bar), "sup")
+        (green_boxes if sup_is_green else red_boxes).append(box_entry)
+    if res_bar is not None and not np.isnan(res_lv):
+        box_entry = (float(res_lv), float(res_lv1), int(res_bar), "res_flip")
+        (green_boxes if res_is_green else red_boxes).append(box_entry)
+    return {
+        "break_res_now": bool(break_res_now),
+        "break_res_lv": float(break_res_lv) if not np.isnan(break_res_lv) else None,
+        "green_boxes": green_boxes,
+        "red_boxes": red_boxes,
+    }
+
+def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0, record_indices=None):
     """
     Tái lập chính xác 100% chỉ báo:
     'Support and Resistance (High Volume Boxes) [ChartPrime]' trên TradingView.
+    Nếu truyền record_indices (set các chỉ số bar), trả về dict {idx: snapshot} chỉ trong 1 lượt duyệt.
     """
     n = len(c)
     if n < 205:
-        return None
+        return {} if record_indices is not None else None
 
     # Delta Volume (upAndDownVolume)
     vol_arr = np.zeros(n)
@@ -125,7 +144,14 @@ def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1
     last_break_res = False
     last_break_res_lv = np.nan
 
-    for i in range(n):
+    snapshots = {} if record_indices is not None else None
+    max_rec_idx = max(record_indices) if (record_indices and len(record_indices) > 0) else -1
+    if record_indices is not None and max_rec_idx < 0:
+        return snapshots
+
+    loop_end = min(n, max_rec_idx + 1) if record_indices is not None else n
+
+    for i in range(loop_end):
         piv_hi = np.nan
         piv_lo = np.nan
         if i >= 2 * lookback:
@@ -170,7 +196,15 @@ def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1
             res_is_green = False
             res_is_sup = False
 
-        if i == n - 1:
+        if record_indices is not None:
+            if i in record_indices and i >= 204:
+                snapshots[i] = _build_cp_snapshot(
+                    bool(brekout_res and not prev_res_is_sup),
+                    res_lv1,
+                    sup_bar, sup_lv, sup_lv1, sup_is_green,
+                    res_bar, res_lv, res_lv1, res_is_green,
+                )
+        elif i == n - 1:
             last_break_res = bool(brekout_res and not prev_res_is_sup)
             last_break_res_lv = res_lv1
 
@@ -182,21 +216,15 @@ def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1
         prev_res_lv = res_lv
         prev_res_lv1 = res_lv1
 
-    green_boxes = []
-    red_boxes = []
-    if sup_bar is not None and not np.isnan(sup_lv1):
-        box_entry = (float(sup_lv1), float(sup_lv), int(sup_bar), "sup")
-        (green_boxes if sup_is_green else red_boxes).append(box_entry)
-    if res_bar is not None and not np.isnan(res_lv):
-        box_entry = (float(res_lv), float(res_lv1), int(res_bar), "res_flip")
-        (green_boxes if res_is_green else red_boxes).append(box_entry)
+    if record_indices is not None:
+        return snapshots
 
-    return {
-        "break_res_now": last_break_res,
-        "break_res_lv": float(last_break_res_lv) if not np.isnan(last_break_res_lv) else None,
-        "green_boxes": green_boxes,
-        "red_boxes": red_boxes,
-    }
+    return _build_cp_snapshot(
+        last_break_res,
+        last_break_res_lv,
+        sup_bar, sup_lv, sup_lv1, sup_is_green,
+        res_bar, res_lv, res_lv1, res_is_green,
+    )
 
 def _calc_box_volume(o_arr, c_arr, v_arr):
     """Tính tổng khối lượng Buy (nến tăng thực sự c > o) vs tổng khối lượng từ ngày tạo hộp."""
@@ -240,9 +268,10 @@ def _calc_weekly_stats(o, h, l, c, v, t):
     df_d = None
     df_w = None
 
-    if t and len(t) == n and n >= 35:
+    if t is not None and len(t) == n and n >= 35:
         try:
-            df_d = pd.DataFrame({'c': c, 'h': h, 'l': l, 'o': o, 'v': v, 't': pd.to_datetime(t, unit='s')}).set_index('t')
+            idx_dt = pd.to_datetime(t, unit='s', utc=True).tz_convert(VN_TZ).tz_localize(None)
+            df_d = pd.DataFrame({'c': c, 'h': h, 'l': l, 'o': o, 'v': v}, index=idx_dt)
             df_d['buy_v'] = np.where(df_d['c'] > df_d['o'], df_d['v'], 0.0)
             df_d['sell_v'] = np.where(df_d['c'] < df_d['o'], df_d['v'], 0.0)
             df_w = df_d.resample('W-FRI').agg({
@@ -253,7 +282,7 @@ def _calc_weekly_stats(o, h, l, c, v, t):
                 curr_w_c = float(df_w['c'].iloc[-1])
                 curr_w_o = float(df_w['o'].iloc[-1])
 
-            dt_last = datetime.fromtimestamp(t[-1])
+            dt_last = datetime.fromtimestamp(int(t[-1]), tz=VN_TZ)
             start_of_week = (dt_last - timedelta(days=dt_last.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
             start_of_week_ts = int(start_of_week.timestamp())
             week_indices = [idx for idx, ts in enumerate(t) if ts >= start_of_week_ts]
@@ -282,7 +311,7 @@ def _calc_weekly_stats(o, h, l, c, v, t):
         "prev_w_buy_pct": prev_w_buy_pct,
     }
 
-def check_condition_3_break_or_retest(bars):
+def check_condition_3_break_or_retest(bars, timing_label="Đúng phiên nay", precomputed_cp_d=None, precomputed_w_stats=None):
     """
     Kiểm tra ĐIỀU KIỆN 3: Kết hợp Volume-Trend Order Block Engine &
     Support and Resistance (High Volume Boxes) [ChartPrime]:
@@ -331,11 +360,11 @@ def check_condition_3_break_or_retest(bars):
     buy_vol_pct = (recent_buy_v / recent_tot_v * 100) if recent_tot_v > 0 else 50.0
 
     # --- 2. CHỈ BÁO CHARTPRIME HIGH VOLUME BOXES TRÊN KHUNG NGÀY (1D) ---
-    cp_d = _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0)
+    cp_d = precomputed_cp_d if precomputed_cp_d is not None else _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0)
 
     # --- 3. TÍNH TOÁN DỮ LIỆU NẾN TUẦN (1W) & HỘP XANH CHARTPRIME TRÊN KHUNG TUẦN ---
     t = bars.get('t', [])
-    w_stats = _calc_weekly_stats(o, h, l, c, v, t)
+    w_stats = precomputed_w_stats if precomputed_w_stats is not None else _calc_weekly_stats(o, h, l, c, v, t)
     df_d = w_stats["df_d"]
     df_w = w_stats["df_w"]
     curr_w_c = w_stats["curr_w_c"]
@@ -359,13 +388,13 @@ def check_condition_3_break_or_retest(bars):
     if cp_d and cp_d["break_res_now"] and cp_d["break_res_lv"] is not None:
         last_break_res = cp_d["break_res_lv"]
         pct = ((curr_c - last_break_res) / last_break_res) * 100
-        desc = f"Break Res {last_break_res:.1f} ({pct:+.1f}%), Vol x{vol_surge:.1f} (Đúng phiên nay)"
+        desc = f"Break Res {last_break_res:.1f} ({pct:+.1f}%), Vol x{vol_surge:.1f} ({timing_label})"
         return True, {
             "type": "Break Res",
             "tag": "Break Res",
             "res_level": round(float(last_break_res), 2),
             "pct": round(float(pct), 2),
-            "timing": "Đúng phiên nay",
+            "timing": timing_label,
             "trend": "Tăng (Bullish)" if trend == 1 else "Đang hồi phục",
             "buy_vol_pct": round(float(buy_vol_pct), 1),
             "vol_surge": round(float(vol_surge), 2),
@@ -432,7 +461,7 @@ def check_condition_3_break_or_retest(bars):
                     continue
                 if cp_w and _is_blocked_by_red_boxes(curr_w_c, d_bot, cp_w["red_boxes"]):
                     continue
-                d_date = datetime.fromtimestamp(t[d_bar]).strftime("%d/%m/%Y") if (t and d_bar < len(t)) else ""
+                d_date = datetime.fromtimestamp(int(t[d_bar]), tz=VN_TZ).strftime("%d/%m/%Y") if (t is not None and d_bar < len(t)) else ""
                 d_date_str = f", tạo {d_date}" if d_date else ""
                 desc = f"Đáy hộp xanh ngày {d_bot:.1f} (Vùng {d_bot:.1f}–{d_top:.1f}{d_date_str}, +{pct_from_d_bot:.1f}%), Nến tuần & ngày xanh, Buy hộp {d_box_buy_pct:.0f}% > Sell {d_box_sell_pct:.0f}% ({d_box_cnt} phiên, Tuần Mua {w_buy_pct:.0f}%)"
                 return True, {
@@ -449,7 +478,7 @@ def check_condition_3_break_or_retest(bars):
 
     return False, {}
 
-def check_condition_4_near_break_res(bars, m_w=None, s_w=None, m_d=None, s_d=None):
+def check_condition_4_near_break_res(bars, m_w=None, s_w=None, m_d=None, s_d=None, precomputed_cp_d=None, precomputed_w_stats=None):
     """
     Kiểm tra ĐIỀU KIỆN 4 (SẮP BREAK RES - CẢNH BÁO SỚM):
     Nhận diện các cổ phiếu đang nén lực sát/bên trong Hộp Đỏ kháng cự ChartPrime (1D)
@@ -476,7 +505,7 @@ def check_condition_4_near_break_res(bars, m_w=None, s_w=None, m_d=None, s_d=Non
     if n < 205:
         return False, {}
 
-    cp_d = _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0)
+    cp_d = precomputed_cp_d if precomputed_cp_d is not None else _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0)
     if not cp_d or cp_d["break_res_now"] or not cp_d["red_boxes"]:
         return False, {}
 
@@ -504,7 +533,7 @@ def check_condition_4_near_break_res(bars, m_w=None, s_w=None, m_d=None, s_d=Non
         return False, {}
 
     t = bars.get('t', [])
-    w_stats = _calc_weekly_stats(o, h, l, c, v, t)
+    w_stats = precomputed_w_stats if precomputed_w_stats is not None else _calc_weekly_stats(o, h, l, c, v, t)
     df_w = w_stats["df_w"]
     is_green_week = (w_stats["curr_w_c"] > w_stats["curr_w_o"])
     is_green_day = (curr_c > curr_o) or (curr_c == curr_o and curr_c >= prev_c)
@@ -588,6 +617,305 @@ def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_
     if cond_old:
         return "🟠 ĐK cũ", "old", 11
     return None, "", 99
+
+def evaluate_macd_conditions(m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2):
+    """Đánh giá ĐK 1 (Cũ) và ĐK 2 (Mới) từ bộ giá trị MACD Tuần (1W) & Ngày (1D)."""
+    cond_old = False
+    if m_w is not None and s_w is not None and m_w1 is not None and s_w1 is not None:
+        if m_w1 <= s_w1 and m_w > s_w:
+            cond_old = True
+
+    cond_new = False
+    day_detail = ""
+    if m_w is not None and m_w1 is not None and s_w is not None and h_w is not None and h_w1 is not None:
+        week_green_up = (m_w > m_w1)
+        week_above_cam = (m_w > s_w)
+        week_hist_change = ((h_w1 <= 0 and h_w > 0) or (h_w > h_w1))
+        if week_green_up and week_above_cam and week_hist_change:
+            if (m_d is not None and m_d1 is not None and s_d is not None and
+                    h_d is not None and h_d1 is not None and h_d2 is not None):
+                c_d = get_hist_color_4c(h_d, h_d1)
+                c_d1 = get_hist_color_4c(h_d1, h_d2)
+                day_hist_change = (c_d != c_d1 and c_d in ["Đỏ nhạt", "Xanh đậm"])
+                day_green_up = (m_d > m_d1)
+                if day_hist_change and day_green_up:
+                    cond_new = True
+                    pos_str = "Dưới cam" if m_d <= s_d else "Trên cam"
+                    day_detail = f"{c_d1} ➔ {c_d} ({pos_str})"
+    return cond_old, cond_new, day_detail
+
+def calc_rsi_series(close_arr, length=14):
+    """Tính chuỗi RSI(14) theo công thức Wilder RMA chuẩn TradingView."""
+    arr = np.asarray(close_arr, dtype=float)
+    n = len(arr)
+    out = np.full(n, np.nan)
+    if n <= length:
+        return out
+    diff = np.diff(arr)
+    gain = np.where(diff > 0, diff, 0.0)
+    loss = np.where(diff < 0, -diff, 0.0)
+    avg_g = _pine_rma(gain, length)
+    avg_l = _pine_rma(loss, length)
+    for i in range(length - 1, len(diff)):
+        g, l = avg_g[i], avg_l[i]
+        if np.isnan(g) or np.isnan(l):
+            continue
+        if l == 0:
+            out[i + 1] = 100.0 if g > 0 else 50.0
+        else:
+            out[i + 1] = 100.0 - (100.0 / (1.0 + (g / l)))
+    return out
+
+def web_rating_badge(val):
+    """Chuyển điểm đánh giá kỹ thuật [-1, 1] sang nhãn badge hiển thị Web."""
+    if val is None or np.isnan(val):
+        return "🟡 Trung tính"
+    if val >= 0.5:
+        return "🟢 Mua mạnh"
+    if val > 0.1:
+        return "🟢 Mua"
+    if val <= -0.5:
+        return "🔴 Bán mạnh"
+    if val < -0.1:
+        return "🔴 Bán"
+    return "🟡 Trung tính"
+
+def _calc_historical_rating(c_arr, rsi_val, m_d, s_d):
+    """Ước lượng xếp hạng kỹ thuật (MA & Dao động) tại một thời điểm lịch sử."""
+    s = pd.Series(c_arr, dtype=float)
+    curr = float(c_arr[-1])
+    ma_votes = []
+    for p in (10, 20, 30, 50, 100, 200):
+        if len(c_arr) >= p:
+            sma = float(s.iloc[-p:].mean())
+            ema = float(s.ewm(span=p, adjust=False).mean().iloc[-1])
+            ma_votes.append(1.0 if curr > sma else (-1.0 if curr < sma else 0.0))
+            ma_votes.append(1.0 if curr > ema else (-1.0 if curr < ema else 0.0))
+    ma_score = float(np.mean(ma_votes)) if ma_votes else 0.0
+
+    osc_votes = []
+    if not np.isnan(rsi_val):
+        if rsi_val >= 70:
+            osc_votes.append(-1.0)
+        elif rsi_val <= 30:
+            osc_votes.append(1.0)
+        elif rsi_val > 55:
+            osc_votes.append(0.5)
+        elif rsi_val < 45:
+            osc_votes.append(-0.5)
+        else:
+            osc_votes.append(0.0)
+    osc_votes.append(1.0 if m_d > s_d else (-1.0 if m_d < s_d else 0.0))
+    osc_score = float(np.mean(osc_votes)) if osc_votes else 0.0
+
+    total_score = 0.65 * ma_score + 0.35 * osc_score
+    rec_badge = web_rating_badge(total_score)
+
+    def _lbl(v):
+        if v >= 0.5:
+            return "Mua mạnh"
+        if v > 0.1:
+            return "Mua"
+        if v <= -0.5:
+            return "Bán mạnh"
+        if v < -0.1:
+            return "Bán"
+        return "Trung tính"
+
+    return rec_badge, f"MA: {_lbl(ma_score)}, Dao động: {_lbl(osc_score)}"
+
+def get_available_trading_dates(bars_map):
+    """Lấy danh sách các ngày giao dịch (UTC+7) có mặt trong dữ liệu lịch sử."""
+    date_set = set()
+    for bars in bars_map.values():
+        for ts in bars.get("t", []):
+            date_set.add(datetime.fromtimestamp(int(ts), tz=VN_TZ).date())
+    return sorted(date_set)
+
+def scan_historical_dates(bars_map, desc_map, target_dates):
+    """
+    Quét lại bộ lọc đa điều kiện (ĐK chung + ĐK 1, 2, 3, 4) cho các ngày giao dịch quá khứ.
+    target_dates: iterable các datetime.date.
+    """
+    sorted_dates = sorted(set(target_dates), reverse=True)
+    if not sorted_dates or not bars_map:
+        return pd.DataFrame()
+
+    # Tiền xử lý dữ liệu và chỉ báo nhân quả theo ngày cho từng mã một lần
+    prepared = {}
+    for sym, bars in bars_map.items():
+        t_list = bars.get("t", [])
+        if len(t_list) < 35:
+            continue
+        o = np.asarray(bars["o"], dtype=float)
+        h = np.asarray(bars["h"], dtype=float)
+        l = np.asarray(bars["l"], dtype=float)
+        c = np.asarray(bars["c"], dtype=float)
+        v = np.asarray(bars["v"], dtype=float)
+        t_arr = np.asarray(t_list, dtype=np.int64)
+        dates = [datetime.fromtimestamp(int(ts), tz=VN_TZ).date() for ts in t_arr]
+        date_to_idx = {d: i for i, d in enumerate(dates)}
+
+        # Lọc trước các ngày thỏa Nến Tháng (1M) để tính ChartPrime SR Boxes đúng 1 lượt duy nhất
+        month_ok = {}
+        for target_d in sorted_dates:
+            end_idx = date_to_idx.get(target_d)
+            if end_idx is None or end_idx < 34 or int(v[end_idx]) <= 0:
+                continue
+            first_m = end_idx
+            while first_m > 0 and dates[first_m - 1].year == target_d.year and dates[first_m - 1].month == target_d.month:
+                first_m -= 1
+            o_m = float(o[first_m]) * 1000.0
+            c_m = float(c[end_idx]) * 1000.0
+            prev_m_c = float(c[first_m - 1]) * 1000.0 if first_m > 0 else o_m
+            chg_m = ((c_m - prev_m_c) / prev_m_c * 100.0) if prev_m_c > 0 else 0.0
+            if _is_month_buy_candle(o_m, c_m, chg_m, None):
+                month_ok[target_d] = (end_idx, f"🟢 Mua ({chg_m:+.1f}%)")
+
+        if not month_ok:
+            continue
+
+        c_vnd = c * 1000.0
+        md_all, sd_all, hd_all = _calc_ema_macd(c_vnd)
+        rsi_all = calc_rsi_series(c_vnd, 14)
+        cp_snapshots = _calc_chartprime_sr_boxes(
+            o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0,
+            record_indices={idx for idx, _ in month_ok.values()}
+        )
+
+        prepared[sym] = {
+            "o": o, "h": h, "l": l, "c": c, "v": v, "t": t_arr,
+            "c_vnd": c_vnd,
+            "month_ok": month_ok,
+            "cp_snapshots": cp_snapshots,
+            "md": md_all, "sd": sd_all, "hd": hd_all,
+            "rsi": rsi_all,
+            "latest_close_vnd": round(float(c_vnd[-1])),
+        }
+
+    records = []
+    for target_d in sorted_dates:
+        date_str = target_d.strftime("%d/%m/%Y")
+        timing_lbl = f"Phiên {target_d.strftime('%d/%m')}"
+
+        for sym, p in prepared.items():
+            entry = p["month_ok"].get(target_d)
+            if entry is None:
+                continue
+            end_idx, month_candle_desc = entry
+
+            o_arr, h_arr, l_arr, c_arr, v_arr, t_arr = p["o"], p["h"], p["l"], p["c"], p["v"], p["t"]
+            vol = int(v_arr[end_idx])
+
+            sub_bars = {
+                "o": o_arr[:end_idx + 1],
+                "h": h_arr[:end_idx + 1],
+                "l": l_arr[:end_idx + 1],
+                "c": c_arr[:end_idx + 1],
+                "v": v_arr[:end_idx + 1],
+                "t": t_arr[:end_idx + 1],
+            }
+            w_stats = _calc_weekly_stats(
+                sub_bars["o"], sub_bars["h"], sub_bars["l"], sub_bars["c"], sub_bars["v"], sub_bars["t"]
+            )
+
+            # 1 & 2. MACD Ngày (1D) và Tuần (1W) tại ngày target_d
+            m_d = float(p["md"][end_idx])
+            s_d = float(p["sd"][end_idx])
+            h_d = float(p["hd"][end_idx])
+            m_d1 = float(p["md"][end_idx - 1])
+            h_d1 = float(p["hd"][end_idx - 1])
+            h_d2 = float(p["hd"][end_idx - 2])
+
+            df_w = w_stats["df_w"]
+            if df_w is not None and len(df_w) >= 2:
+                mw_arr, sw_arr, hw_arr = _calc_ema_macd(df_w["c"].values * 1000.0)
+                m_w, s_w, h_w = float(mw_arr[-1]), float(sw_arr[-1]), float(hw_arr[-1])
+                m_w1, s_w1, h_w1 = float(mw_arr[-2]), float(sw_arr[-2]), float(hw_arr[-2])
+            else:
+                m_w = s_w = h_w = m_w1 = s_w1 = h_w1 = None
+
+            cond_old, cond_new, day_detail = evaluate_macd_conditions(
+                m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
+            )
+
+            # 3 & 4. Volume-Trend OB & ChartPrime High Volume Boxes
+            cond_sr_ob = False
+            sr_ob_type = ""
+            sr_ob_detail = ""
+            cond_near_break = False
+            near_break_detail = ""
+            cp_d = p["cp_snapshots"].get(end_idx)
+            if cp_d is not None:
+                is_match, info = check_condition_3_break_or_retest(
+                    sub_bars, timing_label=timing_lbl, precomputed_cp_d=cp_d, precomputed_w_stats=w_stats
+                )
+                if is_match:
+                    cond_sr_ob = True
+                    sr_ob_type = info.get("type", "")
+                    sr_ob_detail = info.get("desc", "")
+
+                is_near, near_info = check_condition_4_near_break_res(
+                    sub_bars, m_w=m_w, s_w=s_w, m_d=m_d, s_d=s_d,
+                    precomputed_cp_d=cp_d, precomputed_w_stats=w_stats
+                )
+                if is_near:
+                    cond_near_break = True
+                    near_break_detail = near_info.get("desc", "")
+
+            filter_cond_badge, filter_cond_key, cond_rank = classify_filter_conditions(
+                cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break
+            )
+            if filter_cond_badge is None:
+                continue
+
+            c_vnd_slice = p["c_vnd"][:end_idx + 1]
+            close_vnd = round(float(c_vnd_slice[-1]))
+            prev_c_vnd = float(c_vnd_slice[-2]) if len(c_vnd_slice) >= 2 else float(close_vnd)
+            change_pct = round((close_vnd - prev_c_vnd) / prev_c_vnd * 100.0, 2) if prev_c_vnd > 0 else 0.0
+
+            latest_close_vnd = p["latest_close_vnd"]
+            after_pct = round((latest_close_vnd - close_vnd) / close_vnd * 100.0, 2) if close_vnd > 0 else 0.0
+
+            rsi_raw = float(p["rsi"][end_idx])
+            rsi_val = round(rsi_raw, 2) if not np.isnan(rsi_raw) else 0.0
+            rec_badge, ma_osc_str = _calc_historical_rating(c_vnd_slice, rsi_raw, m_d, s_d)
+
+            records.append({
+                "Ngày": date_str,
+                "_date": target_d.isoformat(),
+                "Mã CP": sym,
+                "ĐK Lọc": filter_cond_badge,
+                "Nến Tháng": month_candle_desc,
+                "cond_key": filter_cond_key,
+                "cond_rank": cond_rank,
+                "is_sr": cond_sr_ob,
+                "sr_type": sr_ob_type,
+                "is_near_break": cond_near_break,
+                "is_new": cond_new,
+                "is_old": cond_old,
+                "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
+                "Chi tiết ĐK 4 (Sắp Break Res)": near_break_detail if near_break_detail else "Chưa xuất hiện",
+                "Xếp hạng kỹ thuật": rec_badge,
+                "Đánh giá MA / Dao động": ma_osc_str,
+                "Xem Biểu đồ TV": f"https://vn.tradingview.com/chart/xKsA49eB/?symbol=HOSE:{sym}",
+                "Giá (đ)": close_vnd,
+                "Thay đổi (%)": change_pct,
+                "Giá mới nhất (đ)": latest_close_vnd,
+                "Sau tín hiệu (%)": after_pct,
+                "Khối lượng": vol,
+                "MACD (1W)": round(m_w, 2) if m_w is not None else 0.0,
+                "Signal (1W)": round(s_w, 2) if s_w is not None else 0.0,
+                "Histogram (1W)": round(h_w, 2) if h_w is not None else 0.0,
+                "MACD (1D)": round(m_d, 2),
+                "Signal (1D)": round(s_d, 2),
+                "Histogram (1D)": round(h_d, 2),
+                "Chi tiết Ngày": day_detail if day_detail else "Tuần cắt lên",
+                "RSI": rsi_val,
+                "Tên Doanh Nghiệp": desc_map.get(sym, ""),
+            })
+
+    return pd.DataFrame(records)
 
 class TradingViewScreener:
     def __init__(self, username="quanvcb@gmail.com", password="Quochien@2021"):
@@ -753,34 +1081,10 @@ class TradingViewScreener:
 
                 month_candle_desc = f"🟢 Mua ({chg_m:+.1f}%)" if chg_m is not None else "🟢 Mua"
 
-                # 1. KIỂM TRA ĐIỀU KIỆN 1 (ĐIỀU KIỆN CŨ):
-                cond_old = False
-                if m_w is not None and s_w is not None and m_w1 is not None and s_w1 is not None:
-                    if m_w1 <= s_w1 and m_w > s_w:
-                        cond_old = True
-
-                # 2. KIỂM TRA ĐIỀU KIỆN 2 (ĐIỀU KIỆN MỚI):
-                cond_new = False
-                day_status_desc = ""
-                if (m_w is not None and m_w1 is not None and s_w is not None and h_w is not None and h_w1 is not None):
-                    week_green_up = (m_w > m_w1)
-                    week_above_cam = (m_w > s_w)
-                    week_hist_change = ((h_w1 <= 0 and h_w > 0) or (h_w > h_w1))
-
-                    if week_green_up and week_above_cam and week_hist_change:
-                        if (m_d is not None and m_d1 is not None and s_d is not None and 
-                            h_d is not None and h_d1 is not None and h_d2 is not None):
-                            c_d = get_hist_color_4c(h_d, h_d1)
-                            c_d1 = get_hist_color_4c(h_d1, h_d2)
-                            day_hist_change = (c_d != c_d1 and c_d in ["Đỏ nhạt", "Xanh đậm"])
-                            day_green_up = (m_d > m_d1)
-
-                            if day_hist_change and day_green_up:
-                                cond_new = True
-                                if m_d <= s_d:
-                                    day_status_desc = f"{c_d1} ➔ {c_d} (Dưới cam)"
-                                else:
-                                    day_status_desc = f"{c_d1} ➔ {c_d} (Trên cam)"
+                # 1 & 2. KIỂM TRA ĐIỀU KIỆN 1 (CŨ) & ĐIỀU KIỆN 2 (MỚI):
+                cond_old, cond_new, day_status_desc = evaluate_macd_conditions(
+                    m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
+                )
 
                 # 3. KIỂM TRA ĐIỀU KIỆN 3 (MỚI THÊM): Điểm Break Res hoặc Gần Đáy Hộp Xanh
                 cond_sr_ob = False

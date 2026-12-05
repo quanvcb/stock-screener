@@ -16,15 +16,20 @@ import numpy as np
 import requests
 import time
 import json
+import os
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
+from requests.adapters import HTTPAdapter
 
 from tv_screener_realtime import (
+    VN_TZ,
     _is_month_buy_candle,
     check_condition_3_break_or_retest,
     check_condition_4_near_break_res,
     classify_filter_conditions,
-    get_hist_color_4c,
+    evaluate_macd_conditions,
+    get_available_trading_dates,
+    scan_historical_dates,
 )
 
 # Cấu hình trang Streamlit
@@ -96,11 +101,15 @@ def get_tv_session():
 def fetch_daily_bars_parallel(symbols):
     now = int(time.time())
     from_t = now - 2500 * 86400
+    sess = requests.Session()
+    adapter = HTTPAdapter(pool_connections=32, pool_maxsize=32)
+    sess.mount("https://", adapter)
+    sess.headers.update({"User-Agent": "Mozilla/5.0"})
 
     def _fetch_one(sym):
         url = f"https://dchart-api.vndirect.com.vn/dchart/history?symbol={sym}&resolution=D&from={from_t}&to={now}"
         try:
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=7)
+            r = sess.get(url, timeout=7)
             d = r.json()
             if d.get("s") == "ok" and len(d.get("c", [])) >= 25:
                 return sym, d
@@ -109,11 +118,85 @@ def fetch_daily_bars_parallel(symbols):
         return sym, None
 
     bars_map = {}
-    with ThreadPoolExecutor(max_workers=25) as executor:
+    with ThreadPoolExecutor(max_workers=30) as executor:
         for sym, d in executor.map(_fetch_one, symbols):
             if d:
                 bars_map[sym] = d
     return bars_map
+
+@st.cache_data(ttl=3600)
+def fetch_hose_symbol_catalog():
+    """Lấy danh sách toàn bộ mã cổ phiếu sàn HOSE kèm tên doanh nghiệp."""
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Referer": "https://vn.tradingview.com/"
+    })
+    scan_url = "https://scanner.tradingview.com/vietnam/scan"
+    payload = {
+        "filter": [
+            {"left": "exchange", "operation": "equal", "right": "HOSE"},
+            {"left": "type", "operation": "equal", "right": "stock"}
+        ],
+        "options": {"lang": "vi"},
+        "symbols": {"query": {"types": []}, "tickers": []},
+        "columns": ["name", "description"],
+        "range": [0, 500]
+    }
+    try:
+        res = session.post(scan_url, json=payload, timeout=20)
+        if res.status_code == 200:
+            items = res.json().get("data", [])
+            desc_map = {
+                it["d"][0]: (it["d"][1] or "")
+                for it in items
+                if len(it.get("d", [])) >= 2 and it["d"][0]
+            }
+            if desc_map:
+                try:
+                    with open("hose_symbols_cache.json", "w", encoding="utf-8") as f:
+                        json.dump(desc_map, f, ensure_ascii=False, indent=2)
+                except Exception:
+                    pass
+                return desc_map
+    except Exception:
+        pass
+
+    if os.path.exists("hose_symbols_cache.json"):
+        try:
+            with open("hose_symbols_cache.json", "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict) and data:
+                    return data
+        except Exception:
+            pass
+
+    if os.path.exists("screener_cache.json"):
+        try:
+            with open("screener_cache.json", "r", encoding="utf-8") as f:
+                rows = json.load(f)
+                return {r["Mã CP"]: r.get("Tên Doanh Nghiệp", "") for r in rows if r.get("Mã CP")}
+        except Exception:
+            pass
+    return {}
+
+@st.cache_data(ttl=1800)
+def fetch_all_hose_daily_bars():
+    """Tải và lưu cache dữ liệu nến ngày toàn sàn HOSE để lọc lịch sử nhanh."""
+    desc_map = fetch_hose_symbol_catalog()
+    if not desc_map:
+        return {}, {}, []
+    bars_map = fetch_daily_bars_parallel(list(desc_map.keys()))
+    trading_dates = get_available_trading_dates(bars_map)
+    return bars_map, desc_map, trading_dates
+
+@st.cache_data(ttl=1800)
+def fetch_historical_screener_data(target_dates_tuple):
+    """Lọc cổ phiếu thỏa điều kiện trên tập ngày giao dịch quá khứ."""
+    bars_map, desc_map, _ = fetch_all_hose_daily_bars()
+    if not bars_map or not target_dates_tuple:
+        return pd.DataFrame()
+    return scan_historical_dates(bars_map, desc_map, list(target_dates_tuple))
 
 # Hàm lấy dữ liệu bộ lọc TradingView Scanner API đa điều kiện (có cache 60s)
 @st.cache_data(ttl=60)
@@ -207,34 +290,10 @@ def fetch_screener_data():
 
                 rsi = round(d[20], 2) if d[20] is not None else 0.0
 
-                # 1. ĐIỀU KIỆN 1 (ĐK CŨ): Tuần MACD cắt lên Signal
-                cond_old = False
-                if m_w is not None and s_w is not None and m_w1 is not None and s_w1 is not None:
-                    if m_w1 <= s_w1 and m_w > s_w:
-                        cond_old = True
-
-                # 2. ĐIỀU KIỆN 2 (ĐK MỚI): MACD Tuần & Ngày động lượng tăng
-                cond_new = False
-                day_detail = ""
-                if (m_w is not None and m_w1 is not None and s_w is not None and h_w is not None and h_w1 is not None):
-                    week_green_up = (m_w > m_w1)
-                    week_above_cam = (m_w > s_w)
-                    week_hist_change = ((h_w1 <= 0 and h_w > 0) or (h_w > h_w1))
-
-                    if week_green_up and week_above_cam and week_hist_change:
-                        if (m_d is not None and m_d1 is not None and s_d is not None and 
-                            h_d is not None and h_d1 is not None and h_d2 is not None):
-                            c_d = get_hist_color_4c(h_d, h_d1)
-                            c_d1 = get_hist_color_4c(h_d1, h_d2)
-                            day_hist_change = (c_d != c_d1 and c_d in ["Đỏ nhạt", "Xanh đậm"])
-                            day_green_up = (m_d > m_d1)
-
-                            if day_hist_change and day_green_up:
-                                cond_new = True
-                                if m_d <= s_d:
-                                    day_detail = f"{c_d1} ➔ {c_d} (Dưới cam)"
-                                else:
-                                    day_detail = f"{c_d1} ➔ {c_d} (Trên cam)"
+                # 1 & 2. ĐIỀU KIỆN 1 (CŨ) & ĐIỀU KIỆN 2 (MỚI):
+                cond_old, cond_new, day_detail = evaluate_macd_conditions(
+                    m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
+                )
 
                 # 3. ĐIỀU KIỆN 3: Volume-Trend OB & SR: Break Res HOẶC Retest
                 cond_sr_ob = False
@@ -326,7 +385,6 @@ def fetch_screener_data():
 
     # Tự động nạp dữ liệu cache dự phòng nếu kết nối mạng từ server đám mây bị nghẽn
     try:
-        import os
         if os.path.exists("screener_cache.json"):
             return pd.read_json("screener_cache.json")
     except Exception:
@@ -336,6 +394,7 @@ def fetch_screener_data():
 
 # Khởi tạo Session
 session, auth_status = get_tv_session()
+today_vn = datetime.now(VN_TZ).date()
 
 # Sidebar điều khiển
 with st.sidebar:
@@ -344,6 +403,42 @@ with st.sidebar:
     st.markdown(f"**Tài khoản:** `{auth_status}`")
     st.markdown(f"**Bố cục biểu đồ:** `Volume-Trend OB & SR Breaks`")
     
+    st.markdown("---")
+    st.markdown("### 📅 Lọc Theo Ngày")
+    view_mode = st.radio(
+        "Chế độ xem:",
+        ["⚡ Thời gian thực (Hôm nay)", "📅 Xem lại 1 ngày cụ thể", "📆 Xem lại khoảng ngày"],
+        index=0
+    )
+
+    selected_date = None
+    start_date = None
+    end_date = None
+    if view_mode == "📅 Xem lại 1 ngày cụ thể":
+        selected_date = st.date_input(
+            "Chọn ngày cần xem lại:",
+            value=today_vn - timedelta(days=1),
+            max_value=today_vn,
+            format="DD/MM/YYYY"
+        )
+    elif view_mode == "📆 Xem lại khoảng ngày":
+        col_d1, col_d2 = st.columns(2)
+        with col_d1:
+            start_date = st.date_input(
+                "Từ ngày:",
+                value=today_vn - timedelta(days=7),
+                max_value=today_vn,
+                format="DD/MM/YYYY"
+            )
+        with col_d2:
+            end_date = st.date_input(
+                "Đến ngày:",
+                value=today_vn,
+                min_value=start_date,
+                max_value=today_vn,
+                format="DD/MM/YYYY"
+            )
+
     st.markdown("---")
     
     cond_filter_opt = st.selectbox(
@@ -364,8 +459,11 @@ with st.sidebar:
         index=0
     )
 
-    auto_refresh = st.checkbox("🔄 Tự động cập nhật (Realtime)", value=False)
-    refresh_rate = st.selectbox("Tần suất làm mới", [15, 30, 60, 120], index=1, format_func=lambda x: f"{x} giây")
+    auto_refresh = False
+    refresh_rate = 30
+    if view_mode == "⚡ Thời gian thực (Hôm nay)":
+        auto_refresh = st.checkbox("🔄 Tự động cập nhật (Realtime)", value=False)
+        refresh_rate = st.selectbox("Tần suất làm mới", [15, 30, 60, 120], index=1, format_func=lambda x: f"{x} giây")
     
     min_vol = st.number_input("Khối lượng tối thiểu (CP):", min_value=0, value=0, step=5000)
     search_sym = st.text_input("🔍 Tìm nhanh mã CP:").upper().strip()
@@ -373,6 +471,49 @@ with st.sidebar:
     if st.button("🚀 Quét Lại Ngay", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
+
+is_historical = (view_mode != "⚡ Thời gian thực (Hôm nay)")
+mode_status_text = f"⚡ Thời gian thực | Cập nhật: <b>{datetime.now(VN_TZ).strftime('%H:%M:%S - %d/%m/%Y')}</b>"
+notice_messages = []
+
+if not is_historical:
+    df_stocks = fetch_screener_data()
+else:
+    with st.spinner("⏳ Đang tải & phân tích dữ liệu lịch sử toàn sàn HOSE (lần đầu ~20 giây, các lần sau tức thì)..."):
+        _bars_map, _desc_map, trading_dates = fetch_all_hose_daily_bars()
+        effective_dates = []
+        if not trading_dates:
+            df_stocks = pd.DataFrame()
+        elif view_mode == "📅 Xem lại 1 ngày cụ thể":
+            if selected_date in trading_dates:
+                effective_dates = [selected_date]
+            else:
+                prev_dates = [d for d in trading_dates if d <= selected_date]
+                if prev_dates:
+                    fallback_d = prev_dates[-1]
+                    effective_dates = [fallback_d]
+                    notice_messages.append(
+                        ("info", f"ℹ️ Ngày **{selected_date.strftime('%d/%m/%Y')}** là ngày nghỉ / chưa có dữ liệu giao dịch. Đang hiển thị phiên gần nhất trước đó: **{fallback_d.strftime('%d/%m/%Y')}**.")
+                    )
+            if effective_dates:
+                mode_status_text = f"📅 Chế độ xem lại 1 ngày: <b>{effective_dates[0].strftime('%d/%m/%Y')}</b> | Dữ liệu nến lịch sử HOSE"
+        else:
+            range_dates = [d for d in trading_dates if start_date <= d <= end_date]
+            if len(range_dates) > 20:
+                notice_messages.append(
+                    ("info", f"ℹ️ Khoảng thời gian có **{len(range_dates)}** phiên giao dịch. Để đảm bảo tốc độ, hệ thống hiển thị **20 phiên gần nhất** ({range_dates[-20].strftime('%d/%m/%Y')} – {range_dates[-1].strftime('%d/%m/%Y')}).")
+                )
+                range_dates = range_dates[-20:]
+            effective_dates = range_dates
+            if effective_dates:
+                mode_status_text = (
+                    f"📆 Chế độ xem lại khoảng ngày: <b>{effective_dates[0].strftime('%d/%m/%Y')} – {effective_dates[-1].strftime('%d/%m/%Y')}</b> "
+                    f"({len(effective_dates)} phiên giao dịch)"
+                )
+            else:
+                mode_status_text = f"📆 Chế độ xem lại khoảng ngày: <b>{start_date.strftime('%d/%m/%Y')} – {end_date.strftime('%d/%m/%Y')}</b> (Không có phiên giao dịch)"
+
+        df_stocks = fetch_historical_screener_data(tuple(effective_dates)) if effective_dates else pd.DataFrame()
 
 # Tiêu đề giao diện
 st.markdown('<div class="main-header">📈 BỘ LỌC CỔ PHIẾU REALTIME - TRADINGVIEW</div>', unsafe_allow_html=True)
@@ -383,15 +524,16 @@ st.markdown(f"""
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
     • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu đang ở điểm <b>Break Res</b> hoặc <b>Gần Đáy Hộp Xanh Đã Hình Thành (1W/1D)</b>, Nến tuần &amp; ngày xanh, tổng khối lượng <b>Buy từ ngày tạo hộp &gt; 50%</b>).<br>
     • <b>[ĐK 4 (SẮP BREAK RES)]:</b> Cảnh báo sớm cổ phiếu chưa Break Res nhưng đang nén lực <b>trong hoặc sát Hộp Đỏ (&le; 3.0% tới mép trên)</b>, Nến Tuần &amp; Ngày xanh, <b>MACD &gt; Signal (1W &amp; 1D)</b>, Mua tuần &ge; 55%, Mua 5 phiên &ge; 60%, Vol5 &ge; 0.85x.<br>
-    • Cập nhật: <b>{datetime.now().strftime("%H:%M:%S - %d/%m/%Y")}</b>
+    • {mode_status_text}
 </div>
 """, unsafe_allow_html=True)
 
-# Lấy dữ liệu
-df_stocks = fetch_screener_data()
+for lvl, msg in notice_messages:
+    if lvl == "info":
+        st.info(msg)
 
 if df_stocks.empty:
-    st.warning("⚠️ Hiện tại không lấy được danh sách hoặc không có mã nào thỏa mãn điều kiện.")
+    st.warning("⚠️ Không có mã nào thỏa mãn điều kiện trong thời gian đã chọn hoặc không tải được dữ liệu.")
 else:
     if "is_near_break" not in df_stocks.columns:
         df_stocks["is_near_break"] = False
@@ -427,9 +569,8 @@ else:
         df_stocks = df_stocks[df_stocks["Mã CP"].str.contains(search_sym)]
 
     # SẮP XẾP CỔ PHIẾU THEO THỨ TỰ:
-    # 1. Thứ hạng điều kiện lọc (1 -> 7)
-    # 2. Xếp hạng kỹ thuật: Mua mạnh -> Mua -> Trung tính -> Bán -> Bán mạnh
-    # 3. RSI giảm dần
+    # - Nếu xem nhiều ngày: Ngày mới nhất lên đầu
+    # - Thứ hạng điều kiện lọc (1 -> 11) -> Xếp hạng kỹ thuật -> RSI giảm dần
     rank_map = {
         "🟢 Mua mạnh": 1,
         "🟢 Mua": 2,
@@ -438,32 +579,44 @@ else:
         "🔴 Bán mạnh": 5
     }
     df_stocks["_rank"] = df_stocks["Xếp hạng kỹ thuật"].map(lambda x: rank_map.get(x, 99))
-    df_stocks = df_stocks.sort_values(by=["cond_rank", "_rank", "RSI"], ascending=[True, True, False]).reset_index(drop=True)
+    if is_historical and "_date" in df_stocks.columns:
+        df_stocks = df_stocks.sort_values(
+            by=["_date", "cond_rank", "_rank", "RSI"],
+            ascending=[False, True, True, False]
+        ).reset_index(drop=True)
+    else:
+        df_stocks = df_stocks.sort_values(
+            by=["cond_rank", "_rank", "RSI"],
+            ascending=[True, True, False]
+        ).reset_index(drop=True)
 
     # Thống kê nhanh Metrics
     col1, col2, col3, col4, col5, col6 = st.columns(6)
     with col1:
-        st.metric("Tổng Số Cổ Phiếu Đạt", f"{len(df_stocks)} mã")
+        if is_historical and view_mode == "📆 Xem lại khoảng ngày":
+            st.metric("Tổng Tín Hiệu Đạt", f"{len(df_stocks)} lượt ({df_stocks['Mã CP'].nunique()} mã)")
+        else:
+            st.metric("Tổng Số Cổ Phiếu Đạt", f"{len(df_stocks)} mã")
     with col2:
         br_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"] == "Break Res")])
-        st.metric("🚀 Break Res (ĐK 3)", f"{br_count} mã")
+        st.metric("🚀 Break Res (ĐK 3)", f"{br_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{br_count} mã")
     with col3:
         near_count = len(df_stocks[df_stocks["is_near_break"] == True])
-        st.metric("🎯 Sắp Break Res (ĐK 4)", f"{near_count} mã")
+        st.metric("🎯 Sắp Break Res (ĐK 4)", f"{near_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{near_count} mã")
     with col4:
         box_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"].str.contains("Gần Đáy Hộp Xanh", na=False))])
-        st.metric("🟢 Đáy Hộp Xanh (1W/1D)", f"{box_count} mã")
+        st.metric("🟢 Đáy Hộp Xanh (1W/1D)", f"{box_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{box_count} mã")
     with col5:
         new_count = len(df_stocks[df_stocks["is_new"] == True])
-        st.metric("🔵 ĐK Mới", f"{new_count} mã")
+        st.metric("🔵 ĐK Mới", f"{new_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{new_count} mã")
     with col6:
         old_count = len(df_stocks[df_stocks["is_old"] == True])
-        st.metric("🟠 ĐK Cũ", f"{old_count} mã")
+        st.metric("🟠 ĐK Cũ", f"{old_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{old_count} mã")
 
     st.markdown("---")
 
     # Thứ tự các cột hiển thị trong bảng
-    col_order = [
+    col_order = (["Ngày"] if is_historical and "Ngày" in df_stocks.columns else []) + [
         "Mã CP",
         "ĐK Lọc",
         "Nến Tháng",
@@ -474,6 +627,11 @@ else:
         "Xem Biểu đồ TV",
         "Giá (đ)",
         "Thay đổi (%)",
+    ] + (
+        ["Giá mới nhất (đ)", "Sau tín hiệu (%)"]
+        if is_historical and "Giá mới nhất (đ)" in df_stocks.columns
+        else []
+    ) + [
         "Khối lượng",
         "MACD (1W)",
         "Signal (1W)",
@@ -485,38 +643,44 @@ else:
         "Tên Doanh Nghiệp"
     ]
 
+    column_config = {
+        "Ngày": st.column_config.TextColumn("Ngày", width=95),
+        "Mã CP": st.column_config.TextColumn("Mã CP", width=75),
+        "ĐK Lọc": st.column_config.TextColumn("ĐK Lọc", width=160),
+        "Nến Tháng": st.column_config.TextColumn("Nến Tháng", width=110),
+        "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": st.column_config.TextColumn("Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)", width=245),
+        "Chi tiết ĐK 4 (Sắp Break Res)": st.column_config.TextColumn("Chi tiết ĐK 4 (Sắp Break Res)", width=245),
+        "Xếp hạng kỹ thuật": st.column_config.TextColumn("Xếp hạng kỹ thuật", width=125),
+        "Đánh giá MA / Dao động": st.column_config.TextColumn("Đánh giá MA / Dao động", width=190),
+        "Xem Biểu đồ TV": st.column_config.LinkColumn("TradingView", display_text="📊 Mở TV", width=95),
+        "Giá (đ)": st.column_config.NumberColumn("Giá (đ)", format="%d đ", width=90),
+        "Thay đổi (%)": st.column_config.NumberColumn("Thay đổi (%)", format="%.2f %%", width=95),
+        "Giá mới nhất (đ)": st.column_config.NumberColumn("Giá mới nhất (đ)", format="%d đ", width=110),
+        "Sau tín hiệu (%)": st.column_config.NumberColumn("Sau tín hiệu (%)", format="%+.2f %%", width=110),
+        "Khối lượng": st.column_config.NumberColumn("Khối lượng", format="%d CP", width=105),
+        "MACD (1W)": st.column_config.NumberColumn("MACD (1W)", format="%.2f", width=90),
+        "Signal (1W)": st.column_config.NumberColumn("Signal (1W)", format="%.2f", width=90),
+        "Histogram (1W)": st.column_config.NumberColumn("Histogram (1W)", format="%.2f", width=95),
+        "MACD (1D)": st.column_config.NumberColumn("MACD (1D)", format="%.2f", width=90),
+        "Signal (1D)": st.column_config.NumberColumn("Signal (1D)", format="%.2f", width=90),
+        "Chi tiết Ngày": st.column_config.TextColumn("Chi tiết Ngày", width=180),
+        "RSI": st.column_config.NumberColumn("RSI", format="%.2f", width=80),
+        "Tên Doanh Nghiệp": st.column_config.TextColumn("Tên Doanh Nghiệp", width=220)
+    }
+
     st.dataframe(
         df_stocks,
         column_order=col_order,
-        column_config={
-            "Mã CP": st.column_config.TextColumn("Mã CP", width=75),
-            "ĐK Lọc": st.column_config.TextColumn("ĐK Lọc", width=160),
-            "Nến Tháng": st.column_config.TextColumn("Nến Tháng", width=110),
-            "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": st.column_config.TextColumn("Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)", width=245),
-            "Chi tiết ĐK 4 (Sắp Break Res)": st.column_config.TextColumn("Chi tiết ĐK 4 (Sắp Break Res)", width=245),
-            "Xếp hạng kỹ thuật": st.column_config.TextColumn("Xếp hạng kỹ thuật", width=125),
-            "Đánh giá MA / Dao động": st.column_config.TextColumn("Đánh giá MA / Dao động", width=190),
-            "Xem Biểu đồ TV": st.column_config.LinkColumn("TradingView", display_text="📊 Mở TV", width=95),
-            "Giá (đ)": st.column_config.NumberColumn("Giá (đ)", format="%d đ", width=90),
-            "Thay đổi (%)": st.column_config.NumberColumn("Thay đổi (%)", format="%.2f %%", width=95),
-            "Khối lượng": st.column_config.NumberColumn("Khối lượng", format="%d CP", width=105),
-            "MACD (1W)": st.column_config.NumberColumn("MACD (1W)", format="%.2f", width=90),
-            "Signal (1W)": st.column_config.NumberColumn("Signal (1W)", format="%.2f", width=90),
-            "Histogram (1W)": st.column_config.NumberColumn("Histogram (1W)", format="%.2f", width=95),
-            "MACD (1D)": st.column_config.NumberColumn("MACD (1D)", format="%.2f", width=90),
-            "Signal (1D)": st.column_config.NumberColumn("Signal (1D)", format="%.2f", width=90),
-            "Chi tiết Ngày": st.column_config.TextColumn("Chi tiết Ngày", width=180),
-            "RSI": st.column_config.NumberColumn("RSI", format="%.2f", width=80),
-            "Tên Doanh Nghiệp": st.column_config.TextColumn("Tên Doanh Nghiệp", width=220)
-        },
+        column_config=column_config,
         use_container_width=True,
         hide_index=True
     )
 
-    # Nút mở nhanh biểu đồ dạng grid
+    # Nút mở nhanh biểu đồ dạng grid (loại bỏ trùng mã khi xem nhiều ngày)
     st.markdown("### 🎯 Phím Tắt Mở Trực Tiếp Trên TradingView:")
+    df_unique_syms = df_stocks.drop_duplicates(subset=["Mã CP"]).reset_index(drop=True)
     ticker_cols = st.columns(8)
-    for idx, row in df_stocks.iterrows():
+    for idx, row in df_unique_syms.iterrows():
         col_idx = idx % 8
         with ticker_cols[col_idx]:
             sym = row["Mã CP"]
