@@ -112,6 +112,7 @@ def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1
 
     prev_l = np.nan
     prev_h = np.nan
+    prev_c = np.nan
     prev_sup_lv = np.nan
     prev_sup_lv1 = np.nan
     prev_res_lv = np.nan
@@ -145,7 +146,7 @@ def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1
             res_bar = i - lookback
             res_is_green = False
 
-        brekout_res = (not np.isnan(res_lv1) and not np.isnan(prev_res_lv1) and l[i] > res_lv1 and prev_l <= prev_res_lv1)
+        brekout_res = (not np.isnan(res_lv1) and not np.isnan(prev_res_lv1) and c[i] > res_lv1 and prev_c <= prev_res_lv1)
         res_holds = (not np.isnan(res_lv) and not np.isnan(prev_res_lv) and h[i] < res_lv and prev_h >= prev_res_lv)
         sup_holds = (not np.isnan(sup_lv) and not np.isnan(prev_sup_lv) and l[i] > sup_lv and prev_l <= prev_sup_lv)
         brekout_sup = (not np.isnan(sup_lv1) and not np.isnan(prev_sup_lv1) and h[i] < sup_lv1 and prev_h >= prev_sup_lv1)
@@ -166,10 +167,11 @@ def _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1
 
         if i == n - 1:
             last_break_res = bool(brekout_res and not prev_res_is_sup)
-            last_break_res_lv = res_lv
+            last_break_res_lv = res_lv1
 
         prev_l = l[i]
         prev_h = h[i]
+        prev_c = c[i]
         prev_sup_lv = sup_lv
         prev_sup_lv1 = sup_lv1
         prev_res_lv = res_lv
