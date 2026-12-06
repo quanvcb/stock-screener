@@ -10,6 +10,8 @@ echo   - ĐK 3 (MỚI): Volume-Trend Order Block Engine + SR Breaks and Resets
 echo                 (Tìm các cổ phiếu theo Ngày đang ở điểm Break Res bứt phá kháng cự)
 echo   - ĐK 4 (SẮP BREAK RES): Cảnh báo sớm cổ phiếu đang nén lực trong/sát Hộp Đỏ (<= 3%%),
 echo                           Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua >= 55-60%%.
+echo   - ĐK 5 (SẮP BÙNG NỔ): Như Gần Đáy Hộp Xanh (1W/1D), không giới hạn mức tăng giá
+echo                         từ đáy hộp và Vol hôm nay > 2x bình quân 10 phiên liền trước.
 echo ===================================================================================
 echo.
 echo [1] Chạy Web Dashboard trực tuyến (Giao diện Web Streamlit)
