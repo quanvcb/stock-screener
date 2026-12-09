@@ -22,6 +22,13 @@ Tiêu chí lọc:
      tổng Buy hộp > 50%, không bị Hộp Đỏ chặn sát phía trên), NHƯNG không giới hạn mức tăng giá
      so với đáy Hộp Xanh (>= 0%, bỏ trần +3.5%).
    - Khối lượng giao dịch trong ngày phải lớn hơn 2 lần bình quân 10 phiên liền trước (Vol > 2x TB10).
+6. ĐIỀU KIỆN 6 (ĐẢO CHIỀU SỚM & SUPERTREND 1D - TỐI ƯU CHUỖI TĂNG > 3 PHIÊN):
+   - Nhánh 6A (Lọc sớm nhất): MACD 4C Histogram khung Ngày (1D) đổi màu hướng lên
+     (Đỏ đậm -> Đỏ nhạt hoặc Xanh nhạt -> Xanh đậm), Nến Ngày xanh (C > O),
+     RSI(14) > EMA9(RSI), vừa trải qua nhịp chỉnh/tích lũy 5 phiên (C[-2] < C[-7]),
+     và Vol >= 1.2x TB20.
+   - Nhánh 6B (Chất lượng / Tỷ lệ thắng cao): Supertrend(10, 3) khung Ngày đảo chiều tăng (-1 -> +1),
+     Nến Ngày xanh (C > O), và Vol >= 1.2x TB20.
 """
 
 import sys
@@ -726,43 +733,154 @@ def check_condition_5_explosive(bars, precomputed_cp_d=None, precomputed_w_stats
         "desc": desc,
     }
 
-def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break=False, cond_explosive=False):
+def _calc_supertrend(h, l, c, length=10, mult=3.0):
+    """Tính hướng Supertrend(length, mult): 1 (Bullish), -1 (Bearish)."""
+    n = len(c)
+    tr = np.empty(n)
+    tr[0] = h[0] - l[0]
+    tr[1:] = np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - c[:-1]), np.abs(l[1:] - c[:-1])))
+    atr = _pine_rma(tr, length)
+    hl2 = (h + l) / 2.0
+    ub = hl2 + mult * atr
+    lb = hl2 - mult * atr
+    st_dir = np.ones(n, dtype=int)
+    final_ub = ub.copy()
+    final_lb = lb.copy()
+    for i in range(1, n):
+        if np.isnan(atr[i]):
+            continue
+        final_lb[i] = lb[i] if (np.isnan(final_lb[i - 1]) or lb[i] > final_lb[i - 1] or c[i - 1] < final_lb[i - 1]) else final_lb[i - 1]
+        final_ub[i] = ub[i] if (np.isnan(final_ub[i - 1]) or ub[i] < final_ub[i - 1] or c[i - 1] > final_ub[i - 1]) else final_ub[i - 1]
+        if st_dir[i - 1] == 1:
+            st_dir[i] = -1 if c[i] < final_lb[i] else 1
+        else:
+            st_dir[i] = 1 if c[i] > final_ub[i] else -1
+    return st_dir
+
+def check_condition_6_early_quality(bars, precomputed_hd=None, precomputed_rsi=None):
+    """
+    Kiểm tra ĐIỀU KIỆN 6 (ĐẢO CHIỀU SỚM & SUPERTREND 1D - TỐI ƯU CHUỖI TĂNG > 3 PHIÊN):
+    - Nhánh 6A (Lọc sớm nhất): MACD 4C Hist (1D) đổi màu hướng lên (Đỏ đậm->Đỏ nhạt hoặc Xanh nhạt->Xanh đậm),
+      Nến ngày xanh (C > O), RSI(14) > EMA9(RSI), có nhịp chỉnh 5 phiên liền trước (C[-2] < C[-7]), Vol >= 1.2x SMA20.
+    - Nhánh 6B (Chất lượng / Tỷ lệ thắng cao): Supertrend(10,3) khung Ngày đảo chiều tăng (-1 -> +1),
+      Nến ngày xanh (C > O), Vol >= 1.2x SMA20.
+    """
+    if not bars or 'c' not in bars:
+        return False, {}
+
+    c = np.asarray(bars['c'], dtype=float)
+    h = np.asarray(bars['h'], dtype=float)
+    l = np.asarray(bars['l'], dtype=float)
+    o = np.asarray(bars['o'], dtype=float)
+    v = np.asarray(bars['v'], dtype=float)
+    n = len(c)
+    if n < 35:
+        return False, {}
+
+    if not (c[-1] > o[-1]):
+        return False, {}
+
+    avg_v20 = float(np.mean(v[-20:]))
+    if avg_v20 <= 0:
+        return False, {}
+    vol_x20 = float(v[-1]) / avg_v20
+    if vol_x20 < 1.2:
+        return False, {}
+
+    c_vnd = c * 1000.0
+    if precomputed_hd is not None and len(precomputed_hd) == n:
+        hd_arr = precomputed_hd
+    else:
+        _, _, hd_arr = _calc_ema_macd(c_vnd)
+
+    c4c_now = get_hist_color_4c(float(hd_arr[-1]), float(hd_arr[-2]))
+    c4c_prev = get_hist_color_4c(float(hd_arr[-2]), float(hd_arr[-3]))
+    hist_turn_up = (c4c_now != c4c_prev and c4c_now in ("Đỏ nhạt", "Xanh đậm"))
+
+    if precomputed_rsi is not None and len(precomputed_rsi) == n:
+        rsi_arr = precomputed_rsi
+    else:
+        rsi_arr = calc_rsi_series(c_vnd, 14)
+    rsi_ema9 = pd.Series(rsi_arr).ewm(span=9, adjust=False).mean().values
+    rsi_now = float(rsi_arr[-1])
+    rsi_ema9_now = float(rsi_ema9[-1])
+    rsi_ok = (not np.isnan(rsi_now)) and (not np.isnan(rsi_ema9_now)) and (rsi_now > rsi_ema9_now)
+
+    ret_5d_pre = ((c[-2] - c[-7]) / c[-7] * 100.0) if c[-7] > 0 else 0.0
+    pullback_5d = (c[-2] < c[-7])
+
+    cond_6a = bool(hist_turn_up and rsi_ok and pullback_5d)
+
+    st_dir = _calc_supertrend(h, l, c, length=10, mult=3.0)
+    cond_6b = bool(st_dir[-1] == 1 and st_dir[-2] == -1)
+
+    if not (cond_6a or cond_6b):
+        return False, {}
+
+    parts = []
+    if cond_6b:
+        parts.append("Supertrend(10,3) đảo chiều tăng")
+    if cond_6a:
+        parts.append(f"Hist 4C ({c4c_prev} ➔ {c4c_now}), RSI {rsi_now:.1f} > EMA9, Sau chỉnh {ret_5d_pre:+.1f}%")
+    parts.append(f"Vol x{vol_x20:.1f} TB20")
+
+    if cond_6a and cond_6b:
+        sub_type = "Sớm + Supertrend"
+    elif cond_6b:
+        sub_type = "Supertrend Flip"
+    else:
+        sub_type = "Đảo chiều sớm 1D"
+
+    return True, {
+        "type": sub_type,
+        "is_6a": cond_6a,
+        "is_6b": cond_6b,
+        "vol_x20": round(vol_x20, 2),
+        "ret_5d_pre": round(ret_5d_pre, 2),
+        "desc": " | ".join(parts),
+    }
+
+def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break=False, cond_explosive=False, cond_early_rev=False):
     """Phân loại nhãn ĐK Lọc, khóa lọc và thứ hạng ưu tiên thống nhất cho CLI & Web."""
     exp_suffix = " + 💥 Sắp Bùng Nổ" if cond_explosive else ""
+    rev_suffix = " + 🎯 ĐK 6" if cond_early_rev else ""
+    tail = exp_suffix + rev_suffix
     if cond_old and cond_new and cond_sr_ob:
-        return f"🌟 Cả 3 ĐK ({sr_ob_type}){exp_suffix}", "all_3", 1
+        return f"🌟 Cả 3 ĐK ({sr_ob_type}){tail}", "all_3", 1
     if cond_new and cond_sr_ob:
-        return f"🔥 ĐK mới + {sr_ob_type}{exp_suffix}", "new_sr", 2
+        return f"🔥 ĐK mới + {sr_ob_type}{tail}", "new_sr", 2
     if cond_old and cond_sr_ob:
-        return f"⚡ ĐK cũ + {sr_ob_type}{exp_suffix}", "old_sr", 3
+        return f"⚡ ĐK cũ + {sr_ob_type}{tail}", "old_sr", 3
     if cond_old and cond_new and cond_near_break:
-        return f"🎯 ĐK cũ/mới + Sắp Break Res{exp_suffix}", "old_new_near", 4
+        return f"🎯 ĐK cũ/mới + Sắp Break Res{tail}", "old_new_near", 4
     if cond_new and cond_near_break:
-        return f"🚀 ĐK mới + Sắp Break Res{exp_suffix}", "new_near", 5
+        return f"🚀 ĐK mới + Sắp Break Res{tail}", "new_near", 5
     if cond_old and cond_near_break:
-        return f"🚀 ĐK cũ + Sắp Break Res{exp_suffix}", "old_near", 6
+        return f"🚀 ĐK cũ + Sắp Break Res{tail}", "old_near", 6
     if cond_old and cond_new and cond_explosive:
-        return "💥 ĐK cũ/mới + Sắp Bùng Nổ", "old_new_explosive", 7
+        return f"💥 ĐK cũ/mới + Sắp Bùng Nổ{rev_suffix}", "old_new_explosive", 7
     if cond_old and cond_new:
-        return "🟢 Cả 2 ĐK cũ/mới", "old_new", 8
+        return f"🟢 Cả 2 ĐK cũ/mới{rev_suffix}", "old_new", 8
     if cond_sr_ob and cond_explosive:
-        return f"💥 ĐK 3 ({sr_ob_type}) + Sắp Bùng Nổ", "sr_explosive", 9
+        return f"💥 ĐK 3 ({sr_ob_type}) + Sắp Bùng Nổ{rev_suffix}", "sr_explosive", 9
     if cond_sr_ob:
-        return f"🟣 ĐK 3 ({sr_ob_type})", "sr_only", 10
+        return f"🟣 ĐK 3 ({sr_ob_type}){rev_suffix}", "sr_only", 10
     if cond_near_break and cond_explosive:
-        return "💥 ĐK 4 + Sắp Bùng Nổ", "near_explosive", 11
+        return f"💥 ĐK 4 + Sắp Bùng Nổ{rev_suffix}", "near_explosive", 11
     if cond_near_break:
-        return "🟡 ĐK 4 (Sắp Break Res)", "near_only", 12
+        return f"🟡 ĐK 4 (Sắp Break Res){rev_suffix}", "near_only", 12
     if cond_new and cond_explosive:
-        return "💥 ĐK mới + Sắp Bùng Nổ", "new_explosive", 13
+        return f"💥 ĐK mới + Sắp Bùng Nổ{rev_suffix}", "new_explosive", 13
     if cond_old and cond_explosive:
-        return "💥 ĐK cũ + Sắp Bùng Nổ", "old_explosive", 14
+        return f"💥 ĐK cũ + Sắp Bùng Nổ{rev_suffix}", "old_explosive", 14
     if cond_explosive:
-        return "💥 ĐK 5 (Sắp Bùng Nổ)", "explosive_only", 15
+        return f"💥 ĐK 5 (Sắp Bùng Nổ){rev_suffix}", "explosive_only", 15
     if cond_new:
-        return "🔵 ĐK mới", "new", 16
+        return f"🔵 ĐK mới{rev_suffix}", "new", 16
     if cond_old:
-        return "🟠 ĐK cũ", "old", 17
+        return f"🟠 ĐK cũ{rev_suffix}", "old", 17
+    if cond_early_rev:
+        return "🎯 ĐK 6 (Đảo chiều sớm / ST)", "early_rev_only", 18
     return None, "", 99
 
 def evaluate_macd_conditions(m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2):
@@ -986,7 +1104,7 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
             )
 
-            # 3, 4 & 5. Volume-Trend OB & ChartPrime High Volume Boxes
+            # 3, 4, 5 & 6. Volume-Trend OB, ChartPrime Boxes & Đảo chiều sớm / Supertrend
             cond_sr_ob = False
             sr_ob_type = ""
             sr_ob_detail = ""
@@ -994,6 +1112,9 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
             near_break_detail = ""
             cond_explosive = False
             explosive_detail = ""
+            cond_early_rev = False
+            early_rev_type = ""
+            early_rev_detail = ""
             cp_d = p["cp_snapshots"].get(end_idx)
             if cp_d is not None:
                 cp_w = _get_cp_weekly(df_w)
@@ -1020,8 +1141,18 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                     cond_explosive = True
                     explosive_detail = exp_info.get("desc", "")
 
+            is_early, early_info = check_condition_6_early_quality(
+                sub_bars,
+                precomputed_hd=p["hd"][:end_idx + 1],
+                precomputed_rsi=p["rsi"][:end_idx + 1],
+            )
+            if is_early:
+                cond_early_rev = True
+                early_rev_type = early_info.get("type", "")
+                early_rev_detail = early_info.get("desc", "")
+
             filter_cond_badge, filter_cond_key, cond_rank = classify_filter_conditions(
-                cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive
+                cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive, cond_early_rev
             )
             if filter_cond_badge is None:
                 continue
@@ -1050,11 +1181,14 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 "sr_type": sr_ob_type,
                 "is_near_break": cond_near_break,
                 "is_explosive": cond_explosive,
+                "is_early_rev": cond_early_rev,
+                "early_rev_type": early_rev_type,
                 "is_new": cond_new,
                 "is_old": cond_old,
                 "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
                 "Chi tiết ĐK 4 (Sắp Break Res)": near_break_detail if near_break_detail else "Chưa xuất hiện",
                 "Chi tiết ĐK 5 (Sắp Bùng Nổ)": explosive_detail if explosive_detail else "Chưa xuất hiện",
+                "Chi tiết ĐK 6 (Đảo chiều sớm / ST)": early_rev_detail if early_rev_detail else "Chưa xuất hiện",
                 "Xếp hạng kỹ thuật": rec_badge,
                 "Đánh giá MA / Dao động": ma_osc_str,
                 "Xem Biểu đồ TV": f"https://vn.tradingview.com/chart/xKsA49eB/?symbol=HOSE:{sym}",
@@ -1245,7 +1379,7 @@ class TradingViewScreener:
                     m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
                 )
 
-                # 3, 4 & 5. KIỂM TRA ĐIỀU KIỆN 3, 4 & 5
+                # 3, 4, 5 & 6. KIỂM TRA ĐIỀU KIỆN 3, 4, 5 & 6
                 cond_sr_ob = False
                 sr_ob_type = ""
                 sr_ob_detail = ""
@@ -1253,6 +1387,9 @@ class TradingViewScreener:
                 near_break_detail = ""
                 cond_explosive = False
                 explosive_detail = ""
+                cond_early_rev = False
+                early_rev_type = ""
+                early_rev_detail = ""
                 bars = daily_bars_map.get(symbol)
                 if bars:
                     is_match, info = check_condition_3_break_or_retest(bars)
@@ -1272,10 +1409,16 @@ class TradingViewScreener:
                     if is_exp:
                         cond_explosive = True
                         explosive_detail = exp_info.get("desc", "")
+                    # 6. KIỂM TRA ĐIỀU KIỆN 6: ĐẢO CHIỀU SỚM & SUPERTREND 1D
+                    is_early, early_info = check_condition_6_early_quality(bars)
+                    if is_early:
+                        cond_early_rev = True
+                        early_rev_type = early_info.get("type", "")
+                        early_rev_detail = early_info.get("desc", "")
 
                 # Phân loại nhãn vào cột 'ĐK Lọc'
                 filter_cond_label, filter_cond_key, cond_rank = classify_filter_conditions(
-                    cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive
+                    cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive, cond_early_rev
                 )
                 if filter_cond_label is None:
                     continue  # Không thỏa mãn điều kiện nào thì bỏ qua
@@ -1292,6 +1435,8 @@ class TradingViewScreener:
                     "sr_type": sr_ob_type,
                     "is_near_break": cond_near_break,
                     "is_explosive": cond_explosive,
+                    "is_early_rev": cond_early_rev,
+                    "early_rev_type": early_rev_type,
                     "is_new": cond_new,
                     "is_old": cond_old,
                     "_cond_rank": cond_rank,
@@ -1299,6 +1444,7 @@ class TradingViewScreener:
                     "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
                     "Chi tiết ĐK 4 (Sắp Break Res)": near_break_detail if near_break_detail else "Chưa xuất hiện",
                     "Chi tiết ĐK 5 (Sắp Bùng Nổ)": explosive_detail if explosive_detail else "Chưa xuất hiện",
+                    "Chi tiết ĐK 6 (Đảo chiều sớm / ST)": early_rev_detail if early_rev_detail else "Chưa xuất hiện",
                     "Đánh giá MA / Dao động": ma_osc_desc,
                     "Link TradingView": tv_link,
                     "Xem Biểu đồ TV": tv_link,
@@ -1354,6 +1500,8 @@ def main():
     print("                                      Nến Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua tuần >= 55%, Mua 5 phiên >= 60%, Vol5 >= 0.85x.")
     print("   5. [ĐIỀU KIỆN 5 (SẮP BÙNG NỔ)]: Như Gần Đáy Hộp Xanh (1W/1D, Nến Tuần & Ngày xanh, Buy hộp > 50%, không sát Hộp Đỏ),")
     print("                                    nhưng không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x TB 10 phiên liền trước.")
+    print("   6. [ĐIỀU KIỆN 6 (ĐẢO CHIỀU SỚM / ST)]: (6A) MACD 4C Hist 1D đổi màu lên + RSI > EMA9 + Sau chỉnh 5p + Vol >= 1.2x TB20,")
+    print("                                          HOẶC (6B) Supertrend(10,3) đảo chiều tăng + Nến ngày xanh + Vol >= 1.2x TB20.")
     print("=" * 110)
 
     screener = TradingViewScreener()
@@ -1377,6 +1525,7 @@ def main():
         "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)",
         "Chi tiết ĐK 4 (Sắp Break Res)",
         "Chi tiết ĐK 5 (Sắp Bùng Nổ)",
+        "Chi tiết ĐK 6 (Đảo chiều sớm / ST)",
         "Xếp hạng kỹ thuật", 
         "Giá (VNĐ)", 
         "Thay đổi (%)", 
@@ -1390,10 +1539,11 @@ def main():
     c_br = len(df_result[(df_result["is_sr"] == True) & (df_result["sr_type"] == "Break Res")])
     c_near = len(df_result[df_result["is_near_break"] == True])
     c_exp = len(df_result[df_result["is_explosive"] == True])
+    c_early = len(df_result[df_result["is_early_rev"] == True])
     c_box = len(df_result[(df_result["is_sr"] == True) & (df_result["sr_type"].str.contains("Đáy Hộp Xanh", na=False))])
     c_new = len(df_result[df_result["is_new"] == True])
     c_old = len(df_result[df_result["is_old"] == True])
-    print(f"\n📊 Thống kê: {len(df_result)} tổng mã | {c_br} mã Break Res | {c_near} mã Sắp Break Res (ĐK 4) | {c_exp} mã Sắp Bùng Nổ (ĐK 5) | {c_box} mã Gần Đáy Hộp Xanh | {c_new} mã ĐK mới | {c_old} mã ĐK cũ.")
+    print(f"\n📊 Thống kê: {len(df_result)} tổng mã | {c_br} mã Break Res | {c_near} mã Sắp Break Res (ĐK 4) | {c_exp} mã Sắp Bùng Nổ (ĐK 5) | {c_early} mã Đảo chiều sớm/ST (ĐK 6) | {c_box} mã Gần Đáy Hộp Xanh | {c_new} mã ĐK mới | {c_old} mã ĐK cũ.")
 
     output_csv = "ket_qua_loc_tradingview.csv"
     df_result.to_csv(output_csv, index=False, encoding="utf-8-sig")

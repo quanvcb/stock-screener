@@ -1,7 +1,7 @@
 """
 GIAO DIỆN WEB DASHBOARD THEO DÕI BỘ LỌC CỔ PHIẾU TRADINGVIEW THỜI GIAN THỰC
 Chạy lệnh: streamlit run tv_dashboard_web.py
-Hỗ trợ 5 tiêu chí lọc kỹ thuật mạnh mẽ:
+Hỗ trợ 6 tiêu chí lọc kỹ thuật mạnh mẽ:
 1. [ĐK 1 (Cũ)]: Tuần (1W) MACD cắt lên Signal Cam.
 2. [ĐK 2 (Mới)]: Tuần MACD > Cam hướng lên, Hist đổi màu | Ngày Hist đổi màu, MACD hướng lên Cam.
 3. [ĐK 3 (Mới thêm)]: Kết hợp Volume-Trend Order Block Engine & SR Breaks and Resets:
@@ -10,6 +10,8 @@ Hỗ trợ 5 tiêu chí lọc kỹ thuật mạnh mẽ:
                            Nến Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua tuần >= 55%, Mua 5 phiên >= 60%, Vol5 >= 0.85x.
 5. [ĐK 5 (Sắp Bùng Nổ)]: Như Gần Đáy Hộp Xanh (1W/1D, Nến Tuần & Ngày xanh, Buy hộp > 50%, không sát Hộp Đỏ),
                          không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x bình quân 10 phiên liền trước.
+6. [ĐK 6 (Đảo chiều sớm / ST)]: (6A) MACD 4C Hist 1D đổi màu lên + RSI > EMA9 + Sau chỉnh 5p + Vol >= 1.2x TB20,
+                                HOẶC (6B) Supertrend(10,3) đảo chiều tăng + Nến ngày xanh + Vol >= 1.2x TB20.
 """
 
 import streamlit as st
@@ -40,6 +42,7 @@ from tv_screener_realtime import (
     check_condition_3_break_or_retest,
     check_condition_4_near_break_res,
     check_condition_5_explosive,
+    check_condition_6_early_quality,
     classify_filter_conditions,
     evaluate_macd_conditions,
     get_available_trading_dates,
@@ -309,7 +312,7 @@ def fetch_screener_data():
                     m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
                 )
 
-                # 3, 4 & 5. Volume-Trend OB & SR: Break Res / Đáy Hộp Xanh / Sắp Break Res / Sắp Bùng Nổ
+                # 3, 4, 5 & 6. Volume-Trend OB & SR, Đảo chiều sớm / Supertrend
                 cond_sr_ob = False
                 sr_ob_type = ""
                 sr_ob_detail = ""
@@ -317,6 +320,9 @@ def fetch_screener_data():
                 near_break_detail = ""
                 cond_explosive = False
                 explosive_detail = ""
+                cond_early_rev = False
+                early_rev_type = ""
+                early_rev_detail = ""
                 bars = daily_bars_map.get(sym)
                 if bars:
                     is_match, info = check_condition_3_break_or_retest(bars)
@@ -336,10 +342,16 @@ def fetch_screener_data():
                     if is_exp:
                         cond_explosive = True
                         explosive_detail = exp_info.get("desc", "")
+                    # 6. ĐIỀU KIỆN 6: ĐẢO CHIỀU SỚM & SUPERTREND 1D
+                    is_early, early_info = check_condition_6_early_quality(bars)
+                    if is_early:
+                        cond_early_rev = True
+                        early_rev_type = early_info.get("type", "")
+                        early_rev_detail = early_info.get("desc", "")
 
                 # Phân loại nhãn và khóa lọc
                 filter_cond_badge, filter_cond_key, cond_rank = classify_filter_conditions(
-                    cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive
+                    cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive, cond_early_rev
                 )
                 if filter_cond_badge is None:
                     continue  # Bỏ qua nếu không đạt điều kiện nào
@@ -374,11 +386,14 @@ def fetch_screener_data():
                     "sr_type": sr_ob_type,
                     "is_near_break": cond_near_break,
                     "is_explosive": cond_explosive,
+                    "is_early_rev": cond_early_rev,
+                    "early_rev_type": early_rev_type,
                     "is_new": cond_new,
                     "is_old": cond_old,
                     "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
                     "Chi tiết ĐK 4 (Sắp Break Res)": near_break_detail if near_break_detail else "Chưa xuất hiện",
                     "Chi tiết ĐK 5 (Sắp Bùng Nổ)": explosive_detail if explosive_detail else "Chưa xuất hiện",
+                    "Chi tiết ĐK 6 (Đảo chiều sớm / ST)": early_rev_detail if early_rev_detail else "Chưa xuất hiện",
                     "Xếp hạng kỹ thuật": rec_badge,
                     "Đánh giá MA / Dao động": ma_osc_str,
                     "Xem Biểu đồ TV": tv_url,
@@ -468,6 +483,9 @@ with st.sidebar:
         "🎯 Lọc theo điều kiện:",
         [
             "Tất cả", 
+            "Chỉ ĐK 6 (Đảo chiều sớm / Supertrend)",
+            "Chỉ ĐK 6A (Đảo chiều sớm 1D - MACD 4C)",
+            "Chỉ ĐK 6B (Supertrend Flip Up - Chất lượng cao)",
             "Chỉ ĐK 5 (Sắp Bùng Nổ)",
             "Chỉ ĐK 4 (Sắp Break Res)",
             "Chỉ ĐK 3 (Break Res HOẶC Đáy Hộp Xanh)",
@@ -549,6 +567,7 @@ st.markdown(f"""
     • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu đang ở điểm <b>Break Res</b> hoặc <b>Gần Đáy Hộp Xanh Đã Hình Thành (1W/1D)</b>, Nến tuần &amp; ngày xanh, tổng khối lượng <b>Buy từ ngày tạo hộp &gt; 50%</b>).<br>
     • <b>[ĐK 4 (SẮP BREAK RES)]:</b> Cảnh báo sớm cổ phiếu chưa Break Res nhưng đang nén lực <b>trong hoặc sát Hộp Đỏ (&le; 3.0% tới mép trên)</b>, Nến Tuần &amp; Ngày xanh, <b>MACD &gt; Signal (1W &amp; 1D)</b>, Mua tuần &ge; 55%, Mua 5 phiên &ge; 60%, Vol5 &ge; 0.85x.<br>
     • <b>[ĐK 5 (SẮP BÙNG NỔ)]:</b> Lấy theo điều kiện <b>Hộp Xanh (1W/1D)</b> (Nến Tuần &amp; Ngày xanh, Mua tuần &ge; 45%, Buy hộp &gt; 50%, không sát Hộp Đỏ), <b>không giới hạn mức tăng giá</b> từ đáy hộp và <b>Vol hôm nay &gt; 2x bình quân 10 phiên liền trước</b>.<br>
+    • <b>[ĐK 6 (ĐẢO CHIỀU SỚM / ST)]:</b> (<b>6A - Lọc sớm nhất</b>) MACD 4C Hist 1D đổi màu lên + Nến Ngày xanh + RSI &gt; EMA9 + Sau nhịp chỉnh 5 phiên + Vol &ge; 1.2x TB20, HOẶC (<b>6B - Tỷ lệ thắng cao</b>) Supertrend(10,3) đảo chiều tăng + Nến Ngày xanh + Vol &ge; 1.2x TB20.<br>
     • {mode_status_text}
 </div>
 """, unsafe_allow_html=True)
@@ -568,9 +587,21 @@ else:
         df_stocks["is_explosive"] = False
     if "Chi tiết ĐK 5 (Sắp Bùng Nổ)" not in df_stocks.columns:
         df_stocks["Chi tiết ĐK 5 (Sắp Bùng Nổ)"] = "Chưa xuất hiện"
+    if "is_early_rev" not in df_stocks.columns:
+        df_stocks["is_early_rev"] = False
+    if "early_rev_type" not in df_stocks.columns:
+        df_stocks["early_rev_type"] = ""
+    if "Chi tiết ĐK 6 (Đảo chiều sớm / ST)" not in df_stocks.columns:
+        df_stocks["Chi tiết ĐK 6 (Đảo chiều sớm / ST)"] = "Chưa xuất hiện"
 
     # Lọc theo bộ chọn điều kiện sidebar
-    if "Chỉ ĐK 5" in cond_filter_opt:
+    if "Chỉ ĐK 6A" in cond_filter_opt:
+        df_stocks = df_stocks[(df_stocks["is_early_rev"] == True) & (df_stocks["early_rev_type"].str.contains("sớm|Sớm", na=False))]
+    elif "Chỉ ĐK 6B" in cond_filter_opt:
+        df_stocks = df_stocks[(df_stocks["is_early_rev"] == True) & (df_stocks["early_rev_type"].str.contains("Supertrend", na=False))]
+    elif "Chỉ ĐK 6" in cond_filter_opt:
+        df_stocks = df_stocks[df_stocks["is_early_rev"] == True]
+    elif "Chỉ ĐK 5" in cond_filter_opt:
         df_stocks = df_stocks[df_stocks["is_explosive"] == True]
     elif "Chỉ ĐK 4" in cond_filter_opt:
         df_stocks = df_stocks[df_stocks["is_near_break"] == True]
@@ -595,6 +626,7 @@ else:
             + df_stocks["is_sr"].fillna(False).astype(int)
             + df_stocks["is_near_break"].fillna(False).astype(int)
             + df_stocks["is_explosive"].fillna(False).astype(int)
+            + df_stocks["is_early_rev"].fillna(False).astype(int)
         )
         df_stocks = df_stocks[cond_count >= 2]
     elif "Chỉ Cả 3 ĐK" in cond_filter_opt:
@@ -629,7 +661,7 @@ else:
         ).reset_index(drop=True)
 
     # Thống kê nhanh Metrics
-    col1, col2, col3, col4, col5, col6, col7 = st.columns(7)
+    col1, col2, col3, col4, col5, col6, col7, col8 = st.columns(8)
     with col1:
         if is_historical and view_mode == "📆 Xem lại khoảng ngày":
             st.metric("Tổng Tín Hiệu Đạt", f"{len(df_stocks)} lượt ({df_stocks['Mã CP'].nunique()} mã)")
@@ -645,12 +677,15 @@ else:
         exp_count = len(df_stocks[df_stocks["is_explosive"] == True])
         st.metric("💥 Sắp Bùng Nổ (ĐK 5)", f"{exp_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{exp_count} mã")
     with col5:
+        early_count = len(df_stocks[df_stocks["is_early_rev"] == True])
+        st.metric("⚡ ĐK 6 (Sớm/ST)", f"{early_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{early_count} mã")
+    with col6:
         box_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"].str.contains("Gần Đáy Hộp Xanh", na=False))])
         st.metric("🟢 Đáy Hộp Xanh (1W/1D)", f"{box_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{box_count} mã")
-    with col6:
+    with col7:
         new_count = len(df_stocks[df_stocks["is_new"] == True])
         st.metric("🔵 ĐK Mới", f"{new_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{new_count} mã")
-    with col7:
+    with col8:
         old_count = len(df_stocks[df_stocks["is_old"] == True])
         st.metric("🟠 ĐK Cũ", f"{old_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{old_count} mã")
 
@@ -664,6 +699,7 @@ else:
         "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)",
         "Chi tiết ĐK 4 (Sắp Break Res)",
         "Chi tiết ĐK 5 (Sắp Bùng Nổ)",
+        "Chi tiết ĐK 6 (Đảo chiều sớm / ST)",
         "Xếp hạng kỹ thuật",
         "Đánh giá MA / Dao động",
         "Xem Biểu đồ TV",
@@ -693,6 +729,7 @@ else:
         "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": st.column_config.TextColumn("Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)", width=245),
         "Chi tiết ĐK 4 (Sắp Break Res)": st.column_config.TextColumn("Chi tiết ĐK 4 (Sắp Break Res)", width=245),
         "Chi tiết ĐK 5 (Sắp Bùng Nổ)": st.column_config.TextColumn("Chi tiết ĐK 5 (Sắp Bùng Nổ)", width=255),
+        "Chi tiết ĐK 6 (Đảo chiều sớm / ST)": st.column_config.TextColumn("Chi tiết ĐK 6 (Đảo chiều sớm / ST)", width=265),
         "Xếp hạng kỹ thuật": st.column_config.TextColumn("Xếp hạng kỹ thuật", width=125),
         "Đánh giá MA / Dao động": st.column_config.TextColumn("Đánh giá MA / Dao động", width=190),
         "Xem Biểu đồ TV": st.column_config.LinkColumn("TradingView", display_text="📊 Mở TV", width=95),
