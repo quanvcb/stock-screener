@@ -22,11 +22,12 @@ Tiêu chí lọc:
      tổng Buy hộp > 50%, không bị Hộp Đỏ chặn sát phía trên), NHƯNG không giới hạn mức tăng giá
      so với đáy Hộp Xanh (>= 0%, bỏ trần +3.5%).
    - Khối lượng giao dịch trong ngày phải lớn hơn 2 lần bình quân 10 phiên liền trước (Vol > 2x TB10).
-6. ĐIỀU KIỆN 6 (TINH LỌC CHÍNH XÁC CAO CHO CHUỖI TĂNG > 3 PHIÊN / > 5%):
-   - Nhánh 6A (Nén BB Squeeze + Đảo chiều sớm): Nến Ngày xanh tăng >= 2.0%,
-     MACD 4C Histogram (1D) chuyển Đỏ đậm -> Đỏ nhạt, và Bollinger Bands (20,2) đang nén chặt (BBWidth <= 25% thấp nhất 120 phiên).
-   - Nhánh 6B (Supertrend Flip + Dòng tiền): Supertrend(10, 3) khung Ngày đảo chiều tăng (-1 -> +1),
-     Nến Ngày xanh (C > O), và Vol >= 1.5x TB20.
+6. ĐIỀU KIỆN 6 (NHẬN DIỆN NGÀY ĐẦU SÓNG TĂNG > 8% / 3 PHIÊN — 2 HÌNH THÁI KỸ THUẬT):
+   - Nhánh 6A (Hình thái 1 — Bứt phá tiếp diễn xu hướng): Nến Ngày & Tuần xanh, đóng cửa top 30% biên độ phiên,
+     tăng >= 2.5%, phá đỉnh đóng cửa 5 phiên, Close > SMA20, MACD(1D) > Signal, Histogram 1D tăng và Vol > 2x TB20.
+   - Nhánh 6B (Hình thái 2 — Tạo đáy & Đảo chiều sớm): Close <= SMA20, chiết khấu >= 10% từ đỉnh 60 phiên,
+     Nến Ngày xanh tăng >= 1.5% đóng cửa top 35% biên độ, Histogram 1D tăng kèm (MACD 4C Đỏ đậm -> Đỏ nhạt
+     HOẶC cắt lên EMA9) và Vol >= 1.0x TB20.
 """
 
 import sys
@@ -755,13 +756,40 @@ def _calc_supertrend(h, l, c, length=10, mult=3.0):
             st_dir[i] = 1 if c[i] > final_ub[i] else -1
     return st_dir
 
-def check_condition_6_early_quality(bars, precomputed_hd=None, precomputed_rsi=None):
+def _is_current_week_green(o, c, t):
+    """Kiểm tra nhanh Nến Tuần (1W) hiện tại có đang xanh (Close > Open tuần) không."""
+    n = len(c)
+    if n == 0:
+        return False
+    if t is None or len(t) != n:
+        return bool(c[-1] > o[-1])
+    last_dt = datetime.fromtimestamp(int(t[-1]), tz=VN_TZ)
+    last_wk = last_dt.isocalendar()[:2]
+    first_w = n - 1
+    while first_w > 0:
+        prev_wk = datetime.fromtimestamp(int(t[first_w - 1]), tz=VN_TZ).isocalendar()[:2]
+        if prev_wk != last_wk:
+            break
+        first_w -= 1
+    return bool(float(c[-1]) > float(o[first_w]))
+
+def check_condition_6_early_quality(
+    bars,
+    precomputed_hd=None,
+    precomputed_rsi=None,
+    precomputed_md=None,
+    precomputed_sd=None,
+    precomputed_w_stats=None,
+):
     """
-    Kiểm tra ĐIỀU KIỆN 6 (TINH LỌC CHÍNH XÁC CAO CHO CHUỖI TĂNG > 3 PHIÊN / > 5%):
-    - Nhánh 6A (BB Squeeze + MACD 4C Đảo chiều sớm): Nến Ngày xanh tăng >= 2.0%,
-      MACD 4C Histogram (1D) chuyển 'Đỏ đậm' -> 'Đỏ nhạt', và BBWidth(20, 2) thuộc top 25% hẹp nhất 120 phiên.
-    - Nhánh 6B (Supertrend Flip + Vol >= 1.5x): Supertrend(10, 3) khung Ngày đảo chiều tăng (-1 -> +1),
-      Nến Ngày xanh (C > O), và Vol >= 1.5x SMA20.
+    Kiểm tra ĐIỀU KIỆN 6 (NHẬN DIỆN NGÀY ĐẦU SÓNG TĂNG > 8% / 3 PHIÊN — 2 HÌNH THÁI KỸ THUẬT):
+    - Nhánh 6A (Hình thái 1 — Bứt phá tiếp diễn xu hướng):
+      Nến Ngày & Tuần xanh, đóng cửa top 30% biên độ phiên, tăng >= 2.5%, phá đỉnh đóng cửa 5 phiên,
+      Close > SMA20, MACD(1D) > Signal, Histogram 1D tăng và Vol > 2x TB20.
+    - Nhánh 6B (Hình thái 2 — Tạo đáy & Đảo chiều sớm):
+      Close <= SMA20, chiết khấu >= 10% từ đỉnh 60 phiên, Nến Ngày xanh tăng >= 1.5%,
+      đóng cửa top 35% biên độ, Histogram 1D tăng kèm (MACD 4C Đỏ đậm -> Đỏ nhạt HOẶC cắt lên EMA9)
+      và Vol >= 1.0x TB20.
     """
     if not bars or 'c' not in bars:
         return False, {}
@@ -772,56 +800,96 @@ def check_condition_6_early_quality(bars, precomputed_hd=None, precomputed_rsi=N
     o = np.asarray(bars['o'], dtype=float)
     v = np.asarray(bars['v'], dtype=float)
     n = len(c)
-    if n < 35:
+    if n < 35 or c[-2] <= 0:
         return False, {}
 
     if not (c[-1] > o[-1]):
         return False, {}
 
     avg_v20 = float(np.mean(v[-20:]))
-    vol_x20 = (float(v[-1]) / avg_v20) if avg_v20 > 0 else 0.0
-    ret_1d = ((c[-1] - c[-2]) / c[-2] * 100.0) if c[-2] > 0 else 0.0
+    if avg_v20 <= 0:
+        return False, {}
+    vol_x20 = float(v[-1]) / avg_v20
+    ret_1d = (float(c[-1]) - float(c[-2])) / float(c[-2]) * 100.0
+    rng = float(h[-1]) - float(l[-1])
+    close_pos = ((float(c[-1]) - float(l[-1])) / rng) if rng > 0 else 0.5
 
-    # Nhánh 6A: BB Squeeze + MACD 4C Đỏ đậm -> Đỏ nhạt + Nến xanh tăng >= 2%
     c_vnd = c * 1000.0
-    if precomputed_hd is not None and len(precomputed_hd) == n:
-        hd_arr = precomputed_hd
+    if (
+        precomputed_md is not None and len(precomputed_md) == n
+        and precomputed_sd is not None and len(precomputed_sd) == n
+        and precomputed_hd is not None and len(precomputed_hd) == n
+    ):
+        md_arr, sd_arr, hd_arr = precomputed_md, precomputed_sd, precomputed_hd
     else:
-        _, _, hd_arr = _calc_ema_macd(c_vnd)
+        md_arr, sd_arr, hd_arr = _calc_ema_macd(c_vnd)
 
+    hist_up = float(hd_arr[-1]) > float(hd_arr[-2])
+    if not hist_up:
+        return False, {}
+
+    sma20 = float(np.mean(c_vnd[-20:]))
+    above_sma20 = float(c_vnd[-1]) > sma20
+
+    if precomputed_w_stats is not None:
+        week_green = bool(precomputed_w_stats["curr_w_c"] > precomputed_w_stats["curr_w_o"])
+    else:
+        week_green = _is_current_week_green(o, c, bars.get('t'))
+
+    hi5_prev = float(np.max(c[-6:-1]))
+    break_5d = float(c[-1]) > hi5_prev
+
+    # Nhánh 6A (Hình thái 1): Bứt phá tiếp diễn xu hướng
+    cond_6a = bool(
+        above_sma20
+        and week_green
+        and float(md_arr[-1]) > float(sd_arr[-1])
+        and break_5d
+        and ret_1d >= 2.5
+        and close_pos >= 0.70
+        and vol_x20 > 2.0
+    )
+
+    # Nhánh 6B (Hình thái 2): Tạo đáy & Đảo chiều sớm từ vùng chiết khấu
+    hi60 = float(np.max(h[max(0, n - 60):]))
+    dd60 = ((float(c[-1]) / hi60 - 1.0) * 100.0) if hi60 > 0 else 0.0
     c4c_now = get_hist_color_4c(float(hd_arr[-1]), float(hd_arr[-2]))
     c4c_prev = get_hist_color_4c(float(hd_arr[-2]), float(hd_arr[-3]))
     hist_red_to_light = (c4c_prev == "Đỏ đậm" and c4c_now == "Đỏ nhạt")
 
-    s_c = pd.Series(c_vnd)
-    sma20 = s_c.rolling(20).mean()
-    std20 = s_c.rolling(20).std()
-    bb_width = (4.0 * std20) / sma20.replace(0, np.nan)
-    bb_rank = float(bb_width.rolling(120, min_periods=40).rank(pct=True).iloc[-1])
-    bb_squeeze = (not np.isnan(bb_rank)) and (bb_rank <= 0.25)
+    ema9 = pd.Series(c_vnd).ewm(span=9, adjust=False).mean().values
+    cross_ema9 = bool(c_vnd[-2] <= ema9[-2] and c_vnd[-1] > ema9[-1])
 
-    cond_6a = bool(hist_red_to_light and bb_squeeze and ret_1d >= 2.0)
-
-    # Nhánh 6B: Supertrend(10, 3) đảo chiều tăng + Nến xanh + Vol >= 1.5x SMA20
-    st_dir = _calc_supertrend(h, l, c, length=10, mult=3.0)
-    st_flip_up = (st_dir[-1] == 1 and st_dir[-2] == -1)
-    cond_6b = bool(st_flip_up and avg_v20 > 0 and vol_x20 >= 1.5)
+    cond_6b = bool(
+        (not above_sma20)
+        and dd60 <= -10.0
+        and ret_1d >= 1.5
+        and close_pos >= 0.65
+        and (hist_red_to_light or cross_ema9)
+        and vol_x20 >= 1.0
+    )
 
     if not (cond_6a or cond_6b):
         return False, {}
 
     parts = []
-    if cond_6b:
-        parts.append(f"Supertrend(10,3) đảo chiều tăng | Vol x{vol_x20:.1f} TB20")
     if cond_6a:
-        parts.append(f"BB Squeeze ({bb_rank * 100:.0f}%) + Hist 4C (Đỏ đậm ➔ Đỏ nhạt) + Tăng {ret_1d:+.1f}% (Vol x{vol_x20:.1f})")
+        parts.append(f"HT1 Bứt phá: +{ret_1d:.1f}% | Vol x{vol_x20:.1f} TB20 | Vượt đỉnh 5P, >SMA20, Tuần xanh, MACD>Sig")
+    if cond_6b:
+        sig_items = []
+        if hist_red_to_light:
+            sig_items.append("Hist 4C Đỏ đậm ➔ Đỏ nhạt")
+        if cross_ema9:
+            sig_items.append("Cắt lên EMA9")
+        sig_txt = " + ".join(sig_items)
+        parts.append(f"HT2 Đảo chiều đáy: +{ret_1d:.1f}% | {sig_txt} | Chiết khấu {dd60:.1f}% (60P) | Vol x{vol_x20:.1f} TB20")
 
     if cond_6a and cond_6b:
-        sub_type = "BB Squeeze + Supertrend"
-    elif cond_6b:
-        sub_type = "Supertrend Flip"
+        sub_type = "6A Bứt phá + 6B Đảo chiều"
+    elif cond_6a:
+        sub_type = "6A Bứt phá xu hướng"
     else:
-        sub_type = "BB Squeeze 4C"
+        sub_type = "6B Đảo chiều đáy"
 
     return True, {
         "type": sub_type,
@@ -829,6 +897,7 @@ def check_condition_6_early_quality(bars, precomputed_hd=None, precomputed_rsi=N
         "is_6b": cond_6b,
         "vol_x20": round(vol_x20, 2),
         "ret_1d": round(ret_1d, 2),
+        "dd60": round(dd60, 2),
         "desc": " | ".join(parts),
     }
 
@@ -872,7 +941,7 @@ def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_
     if cond_old:
         return f"🟠 ĐK cũ{rev_suffix}", "old", 17
     if cond_early_rev:
-        return "🎯 ĐK 6 (Tinh lọc >3P)", "early_rev_only", 18
+        return "🎯 ĐK 6 (Ngày đầu sóng)", "early_rev_only", 18
     return None, "", 99
 
 def evaluate_macd_conditions(m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2):
@@ -1137,6 +1206,9 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 sub_bars,
                 precomputed_hd=p["hd"][:end_idx + 1],
                 precomputed_rsi=p["rsi"][:end_idx + 1],
+                precomputed_md=p["md"][:end_idx + 1],
+                precomputed_sd=p["sd"][:end_idx + 1],
+                precomputed_w_stats=w_stats,
             )
             if is_early:
                 cond_early_rev = True
@@ -1492,8 +1564,8 @@ def main():
     print("                                      Nến Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua tuần >= 55%, Mua 5 phiên >= 60%, Vol5 >= 0.85x.")
     print("   5. [ĐIỀU KIỆN 5 (SẮP BÙNG NỔ)]: Như Gần Đáy Hộp Xanh (1W/1D, Nến Tuần & Ngày xanh, Buy hộp > 50%, không sát Hộp Đỏ),")
     print("                                    nhưng không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x TB 10 phiên liền trước.")
-    print("   6. [ĐIỀU KIỆN 6 (TINH LỌC >3P)]: (6A) Nến xanh >= 2% + Hist 4C (Đỏ đậm -> Đỏ nhạt) + Nén BB Squeeze (25% hẹp 120p),")
-    print("                                   HOẶC (6B) Supertrend(10,3) đảo chiều tăng + Nến ngày xanh + Vol >= 1.5x TB20.")
+    print("   6. [ĐIỀU KIỆN 6 (NGÀY ĐẦU SÓNG >8%/3P)]: (6A - Bứt phá) Ngày & Tuần xanh, tăng >= 2.5%, vượt đỉnh 5P, >SMA20, MACD>Sig, Hist tăng, Vol > 2x TB20;")
+    print("                                          HOẶC (6B - Đảo chiều đáy) <=SMA20, giảm >=10% (60P), xanh >= 1.5%, Hist tăng + (4C Đỏ đậm->nhạt / cắt EMA9), Vol >= 1x TB20.")
     print("=" * 110)
 
     screener = TradingViewScreener()

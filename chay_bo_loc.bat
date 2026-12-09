@@ -12,8 +12,8 @@ echo   - ĐK 4 (SẮP BREAK RES): Cảnh báo sớm cổ phiếu đang nén lự
 echo                           Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua >= 55-60%%.
 echo   - ĐK 5 (SẮP BÙNG NỔ): Như Gần Đáy Hộp Xanh (1W/1D), không giới hạn mức tăng giá
 echo                         từ đáy hộp và Vol hôm nay > 2x bình quân 10 phiên liền trước.
-echo   - ĐK 6 (TINH LỌC ^>3P): (6A) Nến xanh ^>= 2%% + Hist 4C (Đỏ đậm -^> Đỏ nhạt) + BB Squeeze (25%% hẹp 120p),
-echo                           HOẶC (6B) Supertrend(10,3) đảo chiều tăng + Nến xanh + Vol ^>= 1.5x TB20.
+echo   - ĐK 6 (NGÀY ĐẦU SÓNG): (6A - Bứt phá) Ngày ^& Tuần xanh, tăng ^>= 2.5%%, vượt đỉnh 5P, ^> SMA20, MACD ^> Sig, Hist tăng, Vol ^> 2x TB20;
+echo                           HOẶC (6B - Đảo chiều đáy) ^<= SMA20, giảm ^>= 10%% (60P), xanh ^>= 1.5%%, Hist tăng + (Đỏ đậm-^>nhạt / cắt EMA9), Vol ^>= 1x TB20.
 echo ===================================================================================
 echo.
 echo [1] Chạy Web Dashboard trực tuyến (Giao diện Web Streamlit)
