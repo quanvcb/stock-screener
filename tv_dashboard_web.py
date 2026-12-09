@@ -274,7 +274,10 @@ def fetch_screener_data():
             active_symbols = [
                 it["d"][0] for it in items
                 if len(it.get("d", [])) >= 28 and it["d"][0] and it["d"][4] and it["d"][4] >= 10000
-                and _is_month_buy_candle(it["d"][24], it["d"][25], it["d"][26], it["d"][27])
+                and (
+                    _is_month_buy_candle(it["d"][24], it["d"][25], it["d"][26], it["d"][27])
+                    or (it["d"][3] is not None and it["d"][3] >= 1.4)
+                )
             ]
             daily_bars_map = fetch_daily_bars_parallel(active_symbols)
 
@@ -292,11 +295,15 @@ def fetch_screener_data():
 
                 o_m, c_m, chg_m, rec_m = d[24], d[25], d[26], d[27]
 
-                # 0. ĐIỀU KIỆN CHUNG: NẾN THÁNG PHẢI LÀ NẾN MUA (Nến xanh / Tăng điểm)
-                if not _is_month_buy_candle(o_m, c_m, chg_m, rec_m):
-                    continue  # Bỏ qua ngay lập tức nếu nến tháng không phải nến mua
+                # 0. ĐIỀU KIỆN CHUNG (ĐK 1-5): NẾN THÁNG PHẢI LÀ NẾN MUA (Riêng ĐK 6 xét cả khi Nến Tháng đỏ)
+                is_month_buy = _is_month_buy_candle(o_m, c_m, chg_m, rec_m)
+                if not is_month_buy and not (d[3] is not None and d[3] >= 1.4 and sym in daily_bars_map):
+                    continue
 
-                month_candle_desc = f"🟢 Mua ({chg_m:+.1f}%)" if chg_m is not None else "🟢 Mua"
+                if is_month_buy:
+                    month_candle_desc = f"🟢 Mua ({chg_m:+.1f}%)" if chg_m is not None else "🟢 Mua"
+                else:
+                    month_candle_desc = f"🔴 Bán ({chg_m:+.1f}%)" if chg_m is not None else "🔴 Bán"
 
                 m_d, s_d, h_d = d[5], d[6], d[7]
                 m_d1, s_d1, h_d1 = d[8], d[9], d[10]
@@ -308,11 +315,14 @@ def fetch_screener_data():
                 rsi = round(d[20], 2) if d[20] is not None else 0.0
 
                 # 1 & 2. ĐIỀU KIỆN 1 (CŨ) & ĐIỀU KIỆN 2 (MỚI):
-                cond_old, cond_new, day_detail = evaluate_macd_conditions(
-                    m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
-                )
+                if is_month_buy:
+                    cond_old, cond_new, day_detail = evaluate_macd_conditions(
+                        m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
+                    )
+                else:
+                    cond_old, cond_new, day_detail = False, False, "Nến tháng đỏ (Riêng ĐK 6)"
 
-                # 3, 4, 5 & 6. Volume-Trend OB & SR, Đảo chiều sớm / Supertrend
+                # 3, 4, 5 & 6. Volume-Trend OB & SR, Nhận diện ngày đầu ĐK 6
                 cond_sr_ob = False
                 sr_ob_type = ""
                 sr_ob_detail = ""
@@ -325,24 +335,25 @@ def fetch_screener_data():
                 early_rev_detail = ""
                 bars = daily_bars_map.get(sym)
                 if bars:
-                    is_match, info = check_condition_3_break_or_retest(bars)
-                    if is_match:
-                        cond_sr_ob = True
-                        sr_ob_type = info.get("type", "")
-                        sr_ob_detail = info.get("desc", "")
-                    # 4. ĐIỀU KIỆN 4: Cổ phiếu SẮP BREAK RES
-                    is_near, near_info = check_condition_4_near_break_res(
-                        bars, m_w=m_w, s_w=s_w, m_d=m_d, s_d=s_d
-                    )
-                    if is_near:
-                        cond_near_break = True
-                        near_break_detail = near_info.get("desc", "")
-                    # 5. ĐIỀU KIỆN 5: Cổ phiếu SẮP BÙNG NỔ
-                    is_exp, exp_info = check_condition_5_explosive(bars)
-                    if is_exp:
-                        cond_explosive = True
-                        explosive_detail = exp_info.get("desc", "")
-                    # 6. ĐIỀU KIỆN 6: ĐẢO CHIỀU SỚM & SUPERTREND 1D
+                    if is_month_buy:
+                        is_match, info = check_condition_3_break_or_retest(bars)
+                        if is_match:
+                            cond_sr_ob = True
+                            sr_ob_type = info.get("type", "")
+                            sr_ob_detail = info.get("desc", "")
+                        # 4. ĐIỀU KIỆN 4: Cổ phiếu SẮP BREAK RES
+                        is_near, near_info = check_condition_4_near_break_res(
+                            bars, m_w=m_w, s_w=s_w, m_d=m_d, s_d=s_d
+                        )
+                        if is_near:
+                            cond_near_break = True
+                            near_break_detail = near_info.get("desc", "")
+                        # 5. ĐIỀU KIỆN 5: Cổ phiếu SẮP BÙNG NỔ
+                        is_exp, exp_info = check_condition_5_explosive(bars)
+                        if is_exp:
+                            cond_explosive = True
+                            explosive_detail = exp_info.get("desc", "")
+                    # 6. ĐIỀU KIỆN 6: NHẬN DIỆN NGÀY ĐẦU SÓNG (Cả khi Nến Tháng đỏ)
                     is_early, early_info = check_condition_6_early_quality(bars)
                     if is_early:
                         cond_early_rev = True
@@ -561,7 +572,7 @@ else:
 st.markdown('<div class="main-header">📈 BỘ LỌC CỔ PHIẾU REALTIME - TRADINGVIEW</div>', unsafe_allow_html=True)
 st.markdown(f"""
 <div class="sub-header">
-    • <b>[ĐIỀU KIỆN CHUNG]:</b> 100% Nến Tháng (1M) phải là <b>Nến Mua (Nến xanh / Tăng điểm)</b>.<br>
+    • <b>[ĐIỀU KIỆN CHUNG (ĐK 1–5)]:</b> Nến Tháng (1M) phải là <b>Nến Mua (Nến xanh / Tăng điểm)</b> <i>(Riêng ĐK 6 xét cả khi Nến Tháng đỏ để bắt sớm điểm đảo chiều đáy)</i>.<br>
     • <b>[ĐK 1 (Cũ)]:</b> Tuần (1W) MACD Xanh cắt lên Signal Cam.<br>
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
     • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu đang ở điểm <b>Break Res</b> hoặc <b>Gần Đáy Hộp Xanh Đã Hình Thành (1W/1D)</b>, Nến tuần &amp; ngày xanh, tổng khối lượng <b>Buy từ ngày tạo hộp &gt; 50%</b>).<br>

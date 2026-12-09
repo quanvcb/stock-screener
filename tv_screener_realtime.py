@@ -2,7 +2,8 @@
 CHƯƠNG TRÌNH LỌC CỔ PHIẾU REALTIME TRỰC TIẾP TỪ TRADINGVIEW & DỮ LIỆU THỊ TRƯỜNG
 Tài khoản: quanvcb@gmail.com
 Tiêu chí lọc:
-* ĐIỀU KIỆN CHUNG (Áp dụng cho tất cả): Nến Tháng (1M) bắt buộc phải là NẾN MUA (Nến xanh / Tăng điểm).
+* ĐIỀU KIỆN CHUNG (Áp dụng cho ĐK 1–5): Nến Tháng (1M) bắt buộc phải là NẾN MUA (Nến xanh / Tăng điểm).
+  (Riêng ĐK 6 được phép nhận diện sớm ngay cả khi Nến Tháng chưa xanh, đặc biệt các mã tạo đáy đảo chiều sớm).
 1. ĐIỀU KIỆN 1 (ĐK CŨ):
    - Đồ thị Tuần (1W): Đường xanh (MACD) cắt lên đường cam (Signal).
 2. ĐIỀU KIỆN 2 (ĐK MỚI):
@@ -1082,8 +1083,9 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
         dates = [datetime.fromtimestamp(int(ts), tz=VN_TZ).date() for ts in t_arr]
         date_to_idx = {d: i for i, d in enumerate(dates)}
 
-        # Lọc trước các ngày thỏa Nến Tháng (1M) để tính ChartPrime SR Boxes đúng 1 lượt duy nhất
-        month_ok = {}
+        # Lọc trước các ngày cần xử lý: thỏa Nến Tháng (ĐK 1-5) HOẶC có nến Ngày tăng >= 1.5% (tiềm năng ĐK 6)
+        target_entries = {}
+        cp_record_indices = set()
         for target_d in sorted_dates:
             end_idx = date_to_idx.get(target_d)
             if end_idx is None or end_idx < 34 or int(v[end_idx]) <= 0:
@@ -1095,10 +1097,17 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
             c_m = float(c[end_idx]) * 1000.0
             prev_m_c = float(c[first_m - 1]) * 1000.0 if first_m > 0 else o_m
             chg_m = ((c_m - prev_m_c) / prev_m_c * 100.0) if prev_m_c > 0 else 0.0
-            if _is_month_buy_candle(o_m, c_m, chg_m, None):
-                month_ok[target_d] = (end_idx, f"🟢 Mua ({chg_m:+.1f}%)")
+            is_month_buy = _is_month_buy_candle(o_m, c_m, chg_m, None)
+            if is_month_buy:
+                target_entries[target_d] = (end_idx, True, f"🟢 Mua ({chg_m:+.1f}%)")
+                cp_record_indices.add(end_idx)
+            else:
+                prev_c_val = float(c[end_idx - 1])
+                ret_1d_tmp = ((float(c[end_idx]) - prev_c_val) / prev_c_val * 100.0) if prev_c_val > 0 else 0.0
+                if float(c[end_idx]) > float(o[end_idx]) and ret_1d_tmp >= 1.5:
+                    target_entries[target_d] = (end_idx, False, f"🔴 Bán ({chg_m:+.1f}%)")
 
-        if not month_ok:
+        if not target_entries:
             continue
 
         c_vnd = c * 1000.0
@@ -1106,13 +1115,13 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
         rsi_all = calc_rsi_series(c_vnd, 14)
         cp_snapshots = _calc_chartprime_sr_boxes(
             o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0,
-            record_indices={idx for idx, _ in month_ok.values()}
-        )
+            record_indices=cp_record_indices
+        ) if cp_record_indices else {}
 
         prepared[sym] = {
             "o": o, "h": h, "l": l, "c": c, "v": v, "t": t_arr,
             "c_vnd": c_vnd,
-            "month_ok": month_ok,
+            "target_entries": target_entries,
             "cp_snapshots": cp_snapshots,
             "md": md_all, "sd": sd_all, "hd": hd_all,
             "rsi": rsi_all,
@@ -1125,10 +1134,10 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
         timing_lbl = f"Phiên {target_d.strftime('%d/%m')}"
 
         for sym, p in prepared.items():
-            entry = p["month_ok"].get(target_d)
+            entry = p["target_entries"].get(target_d)
             if entry is None:
                 continue
-            end_idx, month_candle_desc = entry
+            end_idx, is_month_buy, month_candle_desc = entry
 
             o_arr, h_arr, l_arr, c_arr, v_arr, t_arr = p["o"], p["h"], p["l"], p["c"], p["v"], p["t"]
             vol = int(v_arr[end_idx])
@@ -1161,11 +1170,14 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
             else:
                 m_w = s_w = h_w = m_w1 = s_w1 = h_w1 = None
 
-            cond_old, cond_new, day_detail = evaluate_macd_conditions(
-                m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
-            )
+            if is_month_buy:
+                cond_old, cond_new, day_detail = evaluate_macd_conditions(
+                    m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
+                )
+            else:
+                cond_old, cond_new, day_detail = False, False, "Nến tháng đỏ (Riêng ĐK 6)"
 
-            # 3, 4, 5 & 6. Volume-Trend OB, ChartPrime Boxes & Đảo chiều sớm / Supertrend
+            # 3, 4, 5 & 6. Volume-Trend OB, ChartPrime Boxes & Nhận diện ngày đầu ĐK 6
             cond_sr_ob = False
             sr_ob_type = ""
             sr_ob_detail = ""
@@ -1176,7 +1188,7 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
             cond_early_rev = False
             early_rev_type = ""
             early_rev_detail = ""
-            cp_d = p["cp_snapshots"].get(end_idx)
+            cp_d = p["cp_snapshots"].get(end_idx) if is_month_buy else None
             if cp_d is not None:
                 cp_w = _get_cp_weekly(df_w)
                 is_match, info = check_condition_3_break_or_retest(
@@ -1400,9 +1412,12 @@ class TradingViewScreener:
             active_symbols = [
                 it["d"][0] for it in items
                 if len(it.get("d", [])) >= 28 and it["d"][0] and it["d"][4] and it["d"][4] >= 10000
-                and _is_month_buy_candle(it["d"][24], it["d"][25], it["d"][26], it["d"][27])
+                and (
+                    _is_month_buy_candle(it["d"][24], it["d"][25], it["d"][26], it["d"][27])
+                    or (it["d"][3] is not None and it["d"][3] >= 1.4)
+                )
             ]
-            print(f"⚡ Đang phân tích chỉ báo Volume-Trend OB & ChartPrime High Volume Boxes cho {len(active_symbols)} mã nến tháng xanh...")
+            print(f"⚡ Đang phân tích chỉ báo Volume-Trend OB, ChartPrime & ĐK 6 cho {len(active_symbols)} mã tiềm năng...")
             daily_bars_map = self.fetch_all_daily_bars(active_symbols)
 
             records = []
@@ -1432,16 +1447,20 @@ class TradingViewScreener:
 
                 o_m, c_m, chg_m, rec_m = d[24], d[25], d[26], d[27]
 
-                # 0. ĐIỀU KIỆN LỌC CHUNG CHO CẢ 3 TRƯỜNG HỢP: NẾN THÁNG PHẢI LÀ NẾN MUA
-                if not _is_month_buy_candle(o_m, c_m, chg_m, rec_m):
-                    continue  # Bỏ qua ngay lập tức nếu nến tháng không phải nến mua
+                # 0. ĐIỀU KIỆN LỌC CHUNG CHO ĐK 1-5: NẾN THÁNG PHẢI LÀ NẾN MUA (Riêng ĐK 6 xét cả nến tháng đỏ)
+                is_month_buy = _is_month_buy_candle(o_m, c_m, chg_m, rec_m)
+                if not is_month_buy and not (change is not None and change >= 1.4 and symbol in daily_bars_map):
+                    continue
 
-                month_candle_desc = f"🟢 Mua ({chg_m:+.1f}%)" if chg_m is not None else "🟢 Mua"
-
-                # 1 & 2. KIỂM TRA ĐIỀU KIỆN 1 (CŨ) & ĐIỀU KIỆN 2 (MỚI):
-                cond_old, cond_new, day_status_desc = evaluate_macd_conditions(
-                    m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
-                )
+                if is_month_buy:
+                    month_candle_desc = f"🟢 Mua ({chg_m:+.1f}%)" if chg_m is not None else "🟢 Mua"
+                    # 1 & 2. KIỂM TRA ĐIỀU KIỆN 1 (CŨ) & ĐIỀU KIỆN 2 (MỚI):
+                    cond_old, cond_new, day_status_desc = evaluate_macd_conditions(
+                        m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
+                    )
+                else:
+                    month_candle_desc = f"🔴 Bán ({chg_m:+.1f}%)" if chg_m is not None else "🔴 Bán"
+                    cond_old, cond_new, day_status_desc = False, False, "Nến tháng đỏ (Riêng ĐK 6)"
 
                 # 3, 4, 5 & 6. KIỂM TRA ĐIỀU KIỆN 3, 4, 5 & 6
                 cond_sr_ob = False
@@ -1456,24 +1475,25 @@ class TradingViewScreener:
                 early_rev_detail = ""
                 bars = daily_bars_map.get(symbol)
                 if bars:
-                    is_match, info = check_condition_3_break_or_retest(bars)
-                    if is_match:
-                        cond_sr_ob = True
-                        sr_ob_type = info.get("type", "")
-                        sr_ob_detail = info.get("desc", "")
-                    # 4. KIỂM TRA ĐIỀU KIỆN 4: Cổ phiếu SẮP BREAK RES (đang nén lực trong/sát Hộp Đỏ)
-                    is_near, near_info = check_condition_4_near_break_res(
-                        bars, m_w=m_w, s_w=s_w, m_d=m_d, s_d=s_d
-                    )
-                    if is_near:
-                        cond_near_break = True
-                        near_break_detail = near_info.get("desc", "")
-                    # 5. KIỂM TRA ĐIỀU KIỆN 5: Cổ phiếu SẮP BÙNG NỔ (Hộp xanh + Vol > 2x TB10)
-                    is_exp, exp_info = check_condition_5_explosive(bars)
-                    if is_exp:
-                        cond_explosive = True
-                        explosive_detail = exp_info.get("desc", "")
-                    # 6. KIỂM TRA ĐIỀU KIỆN 6: ĐẢO CHIỀU SỚM & SUPERTREND 1D
+                    if is_month_buy:
+                        is_match, info = check_condition_3_break_or_retest(bars)
+                        if is_match:
+                            cond_sr_ob = True
+                            sr_ob_type = info.get("type", "")
+                            sr_ob_detail = info.get("desc", "")
+                        # 4. KIỂM TRA ĐIỀU KIỆN 4: Cổ phiếu SẮP BREAK RES (đang nén lực trong/sát Hộp Đỏ)
+                        is_near, near_info = check_condition_4_near_break_res(
+                            bars, m_w=m_w, s_w=s_w, m_d=m_d, s_d=s_d
+                        )
+                        if is_near:
+                            cond_near_break = True
+                            near_break_detail = near_info.get("desc", "")
+                        # 5. KIỂM TRA ĐIỀU KIỆN 5: Cổ phiếu SẮP BÙNG NỔ (Hộp xanh + Vol > 2x TB10)
+                        is_exp, exp_info = check_condition_5_explosive(bars)
+                        if is_exp:
+                            cond_explosive = True
+                            explosive_detail = exp_info.get("desc", "")
+                    # 6. KIỂM TRA ĐIỀU KIỆN 6: NHẬN DIỆN NGÀY ĐẦU SÓNG (Cả khi Nến Tháng đỏ)
                     is_early, early_info = check_condition_6_early_quality(bars)
                     if is_early:
                         cond_early_rev = True
@@ -1554,7 +1574,7 @@ def main():
     print("=" * 110)
     print("📈 TRADINGVIEW REALTIME STOCK SCREENER - VNINDEX (HOSE)")
     print("🎯 BỘ LỌC ĐA ĐIỀU KIỆN (Tối ưu cho hiển thị Điện thoại & Máy tính)")
-    print("   ★ [ĐIỀU KIỆN CHUNG]: Nến Tháng (1M) bắt buộc phải là NẾN MUA (Nến xanh / Tăng điểm).")
+    print("   ★ [ĐIỀU KIỆN CHUNG (ĐK 1-5)]: Nến Tháng (1M) bắt buộc phải là NẾN MUA (Riêng ĐK 6 xét cả khi Nến Tháng đỏ).")
     print("   1. [ĐIỀU KIỆN CŨ]: Tuần (1W) MACD Xanh cắt lên Signal Cam.")
     print("   2. [ĐIỀU KIỆN MỚI]: Tuần (1W) MACD Xanh hướng lên & trên Signal Cam, Histogram đổi màu;")
     print("                        Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.")
