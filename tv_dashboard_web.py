@@ -10,8 +10,8 @@ Hỗ trợ 6 tiêu chí lọc kỹ thuật mạnh mẽ:
                            Nến Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua tuần >= 55%, Mua 5 phiên >= 60%, Vol5 >= 0.85x.
 5. [ĐK 5 (Sắp Bùng Nổ)]: Như Gần Đáy Hộp Xanh (1W/1D, Nến Tuần & Ngày xanh, Buy hộp > 50%, không sát Hộp Đỏ),
                          không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x bình quân 10 phiên liền trước.
-6. [ĐK 6 (Đảo chiều sớm / ST)]: (6A) MACD 4C Hist 1D đổi màu lên + RSI > EMA9 + Sau chỉnh 5p + Vol >= 1.2x TB20,
-                                HOẶC (6B) Supertrend(10,3) đảo chiều tăng + Nến ngày xanh + Vol >= 1.2x TB20.
+6. [ĐK 6 (Tinh lọc >3 phiên)]: (6A) Nến xanh >= 2% + MACD 4C Hist 1D (Đỏ đậm->Đỏ nhạt) + BB Squeeze (top 25% hẹp 120p),
+                             HOẶC (6B) Supertrend(10,3) đảo chiều tăng + Nến ngày xanh + Vol >= 1.5x TB20.
 """
 
 import streamlit as st
@@ -483,9 +483,9 @@ with st.sidebar:
         "🎯 Lọc theo điều kiện:",
         [
             "Tất cả", 
-            "Chỉ ĐK 6 (Đảo chiều sớm / Supertrend)",
-            "Chỉ ĐK 6A (Đảo chiều sớm 1D - MACD 4C)",
-            "Chỉ ĐK 6B (Supertrend Flip Up - Chất lượng cao)",
+            "Chỉ ĐK 6 (Tinh lọc chính xác cao > 3 phiên)",
+            "Chỉ ĐK 6A (BB Squeeze + MACD 4C Đỏ đậm➔Đỏ nhạt)",
+            "Chỉ ĐK 6B (Supertrend Flip + Vol >= 1.5x)",
             "Chỉ ĐK 5 (Sắp Bùng Nổ)",
             "Chỉ ĐK 4 (Sắp Break Res)",
             "Chỉ ĐK 3 (Break Res HOẶC Đáy Hộp Xanh)",
@@ -567,7 +567,7 @@ st.markdown(f"""
     • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu đang ở điểm <b>Break Res</b> hoặc <b>Gần Đáy Hộp Xanh Đã Hình Thành (1W/1D)</b>, Nến tuần &amp; ngày xanh, tổng khối lượng <b>Buy từ ngày tạo hộp &gt; 50%</b>).<br>
     • <b>[ĐK 4 (SẮP BREAK RES)]:</b> Cảnh báo sớm cổ phiếu chưa Break Res nhưng đang nén lực <b>trong hoặc sát Hộp Đỏ (&le; 3.0% tới mép trên)</b>, Nến Tuần &amp; Ngày xanh, <b>MACD &gt; Signal (1W &amp; 1D)</b>, Mua tuần &ge; 55%, Mua 5 phiên &ge; 60%, Vol5 &ge; 0.85x.<br>
     • <b>[ĐK 5 (SẮP BÙNG NỔ)]:</b> Lấy theo điều kiện <b>Hộp Xanh (1W/1D)</b> (Nến Tuần &amp; Ngày xanh, Mua tuần &ge; 45%, Buy hộp &gt; 50%, không sát Hộp Đỏ), <b>không giới hạn mức tăng giá</b> từ đáy hộp và <b>Vol hôm nay &gt; 2x bình quân 10 phiên liền trước</b>.<br>
-    • <b>[ĐK 6 (ĐẢO CHIỀU SỚM / ST)]:</b> (<b>6A - Lọc sớm nhất</b>) MACD 4C Hist 1D đổi màu lên + Nến Ngày xanh + RSI &gt; EMA9 + Sau nhịp chỉnh 5 phiên + Vol &ge; 1.2x TB20, HOẶC (<b>6B - Tỷ lệ thắng cao</b>) Supertrend(10,3) đảo chiều tăng + Nến Ngày xanh + Vol &ge; 1.2x TB20.<br>
+    • <b>[ĐK 6 (TINH LỌC &gt;3 PHIÊN)]:</b> (<b>6A - Bật từ nền nén</b>) Nến xanh tăng &ge; 2.0% + MACD 4C Hist 1D (Đỏ đậm &rarr; Đỏ nhạt) + BB Squeeze (25% hẹp nhất 120p), HOẶC (<b>6B - Đảo chiều xác nhận</b>) Supertrend(10,3) đảo chiều tăng + Nến Ngày xanh + Vol &ge; 1.5x TB20.<br>
     • {mode_status_text}
 </div>
 """, unsafe_allow_html=True)
@@ -596,7 +596,7 @@ else:
 
     # Lọc theo bộ chọn điều kiện sidebar
     if "Chỉ ĐK 6A" in cond_filter_opt:
-        df_stocks = df_stocks[(df_stocks["is_early_rev"] == True) & (df_stocks["early_rev_type"].str.contains("sớm|Sớm", na=False))]
+        df_stocks = df_stocks[(df_stocks["is_early_rev"] == True) & (df_stocks["early_rev_type"].str.contains("BB Squeeze", na=False))]
     elif "Chỉ ĐK 6B" in cond_filter_opt:
         df_stocks = df_stocks[(df_stocks["is_early_rev"] == True) & (df_stocks["early_rev_type"].str.contains("Supertrend", na=False))]
     elif "Chỉ ĐK 6" in cond_filter_opt:
@@ -678,7 +678,7 @@ else:
         st.metric("💥 Sắp Bùng Nổ (ĐK 5)", f"{exp_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{exp_count} mã")
     with col5:
         early_count = len(df_stocks[df_stocks["is_early_rev"] == True])
-        st.metric("⚡ ĐK 6 (Sớm/ST)", f"{early_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{early_count} mã")
+        st.metric("🎯 ĐK 6 (Tinh lọc >3P)", f"{early_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{early_count} mã")
     with col6:
         box_count = len(df_stocks[(df_stocks["is_sr"] == True) & (df_stocks["sr_type"].str.contains("Gần Đáy Hộp Xanh", na=False))])
         st.metric("🟢 Đáy Hộp Xanh (1W/1D)", f"{box_count} lượt" if is_historical and view_mode == "📆 Xem lại khoảng ngày" else f"{box_count} mã")
