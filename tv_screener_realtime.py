@@ -3,7 +3,7 @@ CHƯƠNG TRÌNH LỌC CỔ PHIẾU REALTIME TRỰC TIẾP TỪ TRADINGVIEW & D�
 Tài khoản: quanvcb@gmail.com
 Tiêu chí lọc:
 * ĐIỀU KIỆN CHUNG (Áp dụng cho ĐK 1–5): Nến Tháng (1M) bắt buộc phải là NẾN MUA (Nến xanh / Tăng điểm).
-  (Riêng ĐK 6 được phép nhận diện sớm ngay cả khi Nến Tháng chưa xanh, đặc biệt các mã tạo đáy đảo chiều sớm).
+  (Riêng ĐK 6 & ĐK 7 được phép nhận diện sớm ngay cả khi Nến Tháng chưa xanh, đặc biệt các mã tạo đáy đảo chiều sớm).
 1. ĐIỀU KIỆN 1 (ĐK CŨ):
    - Đồ thị Tuần (1W): Đường xanh (MACD) cắt lên đường cam (Signal).
 2. ĐIỀU KIỆN 2 (ĐK MỚI):
@@ -29,6 +29,10 @@ Tiêu chí lọc:
    - Nhánh 6B (Hình thái 2 — Tạo đáy & Đảo chiều sớm): Close <= SMA20, chiết khấu >= 10% từ đỉnh 60 phiên,
      Nến Ngày xanh tăng >= 1.5% đóng cửa top 35% biên độ, Histogram 1D tăng kèm (MACD 4C Đỏ đậm -> Đỏ nhạt
      HOẶC cắt lên EMA9) và Vol >= 1.0x TB20.
+7. ĐIỀU KIỆN 7 (ĐK 6 TẠI ĐÁY HỘP HIỆN TẠI 1D):
+   - Cổ phiếu thỏa Điều kiện 6 (6A hoặc 6B), đồng thời xét trên Hộp ChartPrime 1D hiện tại (cả Hộp Xanh & Hộp Đỏ):
+     giá thấp nhất (Low) của ngày liền trước 1 ngày (T-1) là mức thấp nhất kể từ khi hộp hình thành đến nay
+     VÀ nằm trong/chạm vùng đáy hộp (Low[T-1] <= top hộp và >= bot * 0.965).
 """
 
 import sys
@@ -902,10 +906,102 @@ def check_condition_6_early_quality(
         "desc": " | ".join(parts),
     }
 
-def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break=False, cond_explosive=False, cond_early_rev=False):
+def check_condition_7_box_bottom_dk6(
+    bars,
+    precomputed_cp_d=None,
+    precomputed_cond6=None,
+    precomputed_hd=None,
+    precomputed_rsi=None,
+    precomputed_md=None,
+    precomputed_sd=None,
+    precomputed_w_stats=None,
+):
+    """
+    Kiểm tra ĐIỀU KIỆN 7 (ĐK 6 TẠI ĐÁY HỘP HIỆN TẠI 1D):
+    - Cổ phiếu thỏa Điều kiện 6 (6A hoặc 6B).
+    - Xét trên các hộp ChartPrime khung Ngày (1D) đang hiện hữu (cả Hộp Xanh và Hộp Đỏ):
+      1. Giá thấp nhất (Low) của ngày liền trước 1 ngày (T-1) là mức thấp nhất kể từ khi hộp hiện tại hình thành đến nay:
+         Low[T-1] <= min(Low[box_bar..T]).
+      2. Giá thấp nhất (Low) ngày T-1 nằm trong hoặc chạm vùng đáy hộp:
+         Low[T-1] <= top hộp và Low[T-1] >= bot * 0.965 (gần mép dưới bot, tối đa -3.5%).
+    """
+    if not bars or 'c' not in bars:
+        return False, {}
+
+    o = np.asarray(bars['o'], dtype=float)
+    h = np.asarray(bars['h'], dtype=float)
+    l = np.asarray(bars['l'], dtype=float)
+    c = np.asarray(bars['c'], dtype=float)
+    v = np.asarray(bars['v'], dtype=float)
+    n = len(c)
+    if n < 205:
+        return False, {}
+
+    if precomputed_cond6 is not None:
+        is_dk6, dk6_info = precomputed_cond6
+    else:
+        is_dk6, dk6_info = check_condition_6_early_quality(
+            bars,
+            precomputed_hd=precomputed_hd,
+            precomputed_rsi=precomputed_rsi,
+            precomputed_md=precomputed_md,
+            precomputed_sd=precomputed_sd,
+            precomputed_w_stats=precomputed_w_stats,
+        )
+    if not is_dk6:
+        return False, {}
+
+    cp_d = precomputed_cp_d if precomputed_cp_d is not None else _calc_chartprime_sr_boxes(
+        o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0
+    )
+    if not cp_d:
+        return False, {}
+
+    l_prev = float(l[-2])
+    t = bars.get('t', [])
+    dk6_type = dk6_info.get("type", "ĐK 6")
+
+    # Ưu tiên kiểm tra Hộp Xanh trước, sau đó Hộp Đỏ; trong cùng màu ưu tiên gần mép đáy nhất
+    for box_color, box_list in (
+        ("Hộp Xanh", cp_d.get("green_boxes", [])),
+        ("Hộp Đỏ", cp_d.get("red_boxes", [])),
+    ):
+        candidates = sorted(box_list, key=lambda bx: abs(l_prev - bx[0]))
+        for bot, top, bx_bar, kind in candidates:
+            if bx_bar is None or bx_bar < 0 or bx_bar >= n - 1 or bot <= 0:
+                continue
+            min_l_box = float(np.min(l[bx_bar:]))
+            dist_bot_pct = (l_prev - bot) / bot * 100.0
+            if l_prev <= min_l_box + 1e-9 and l_prev <= top and dist_bot_pct >= -3.5:
+                box_date = ""
+                if t is not None and len(t) == n and bx_bar < len(t):
+                    box_date = datetime.fromtimestamp(int(t[bx_bar]), tz=VN_TZ).strftime("%d/%m/%Y")
+                kind_lbl = "Hỗ trợ" if kind == "sup" else "Flip"
+                date_part = f", tạo {box_date}" if box_date else ""
+                desc = (
+                    f"{box_color} 1D ({kind_lbl}) {bot:.1f}–{top:.1f}{date_part} | "
+                    f"Low T-1={l_prev:.2f} thấp nhất hộp ({dist_bot_pct:+.1f}% đáy) | {dk6_type}"
+                )
+                return True, {
+                    "type": f"ĐK 7 ({box_color})",
+                    "box_color": box_color,
+                    "box_kind": kind,
+                    "box_bot": round(float(bot), 2),
+                    "box_top": round(float(top), 2),
+                    "l_prev": round(l_prev, 2),
+                    "dist_bot_pct": round(float(dist_bot_pct), 2),
+                    "dk6_type": dk6_type,
+                    "desc": desc,
+                }
+
+    return False, {}
+
+def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break=False, cond_explosive=False, cond_early_rev=False, cond_dk7=False):
     """Phân loại nhãn ĐK Lọc, khóa lọc và thứ hạng ưu tiên thống nhất cho CLI & Web."""
     exp_suffix = " + 💥 Sắp Bùng Nổ" if cond_explosive else ""
     rev_suffix = " + 🎯 ĐK 6" if cond_early_rev else ""
+    if cond_dk7:
+        rev_suffix = f"{rev_suffix} + 💎 ĐK 7" if rev_suffix else " + 💎 ĐK 7"
     tail = exp_suffix + rev_suffix
     if cond_old and cond_new and cond_sr_ob:
         return f"🌟 Cả 3 ĐK ({sr_ob_type}){tail}", "all_3", 1
@@ -941,8 +1037,10 @@ def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_
         return f"🔵 ĐK mới{rev_suffix}", "new", 16
     if cond_old:
         return f"🟠 ĐK cũ{rev_suffix}", "old", 17
+    if cond_dk7:
+        return "💎 ĐK 7 (ĐK 6 Đáy hộp)", "dk7_box_bottom", 18
     if cond_early_rev:
-        return "🎯 ĐK 6 (Ngày đầu sóng)", "early_rev_only", 18
+        return "🎯 ĐK 6 (Ngày đầu sóng)", "early_rev_only", 19
     return None, "", 99
 
 def evaluate_macd_conditions(m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2):
@@ -1106,6 +1204,7 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 ret_1d_tmp = ((float(c[end_idx]) - prev_c_val) / prev_c_val * 100.0) if prev_c_val > 0 else 0.0
                 if float(c[end_idx]) > float(o[end_idx]) and ret_1d_tmp >= 1.5:
                     target_entries[target_d] = (end_idx, False, f"🔴 Bán ({chg_m:+.1f}%)")
+                    cp_record_indices.add(end_idx)
 
         if not target_entries:
             continue
@@ -1175,9 +1274,9 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                     m_w, s_w, h_w, m_w1, s_w1, h_w1, m_d, s_d, h_d, m_d1, h_d1, h_d2
                 )
             else:
-                cond_old, cond_new, day_detail = False, False, "Nến tháng đỏ (Riêng ĐK 6)"
+                cond_old, cond_new, day_detail = False, False, "Nến tháng đỏ (Riêng ĐK 6 & 7)"
 
-            # 3, 4, 5 & 6. Volume-Trend OB, ChartPrime Boxes & Nhận diện ngày đầu ĐK 6
+            # 3, 4, 5, 6 & 7. Volume-Trend OB, ChartPrime Boxes & Nhận diện ngày đầu ĐK 6 / ĐK 7
             cond_sr_ob = False
             sr_ob_type = ""
             sr_ob_detail = ""
@@ -1188,8 +1287,11 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
             cond_early_rev = False
             early_rev_type = ""
             early_rev_detail = ""
-            cp_d = p["cp_snapshots"].get(end_idx) if is_month_buy else None
-            if cp_d is not None:
+            cond_dk7 = False
+            dk7_box_color = ""
+            dk7_detail = ""
+            cp_d = p["cp_snapshots"].get(end_idx)
+            if cp_d is not None and is_month_buy:
                 cp_w = _get_cp_weekly(df_w)
                 is_match, info = check_condition_3_break_or_retest(
                     sub_bars, timing_label=timing_lbl, precomputed_cp_d=cp_d, precomputed_w_stats=w_stats, precomputed_cp_w=cp_w
@@ -1226,9 +1328,18 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 cond_early_rev = True
                 early_rev_type = early_info.get("type", "")
                 early_rev_detail = early_info.get("desc", "")
+                is_dk7, dk7_info = check_condition_7_box_bottom_dk6(
+                    sub_bars,
+                    precomputed_cp_d=cp_d,
+                    precomputed_cond6=(is_early, early_info),
+                )
+                if is_dk7:
+                    cond_dk7 = True
+                    dk7_box_color = dk7_info.get("box_color", "")
+                    dk7_detail = dk7_info.get("desc", "")
 
             filter_cond_badge, filter_cond_key, cond_rank = classify_filter_conditions(
-                cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive, cond_early_rev
+                cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive, cond_early_rev, cond_dk7
             )
             if filter_cond_badge is None:
                 continue
@@ -1259,12 +1370,15 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 "is_explosive": cond_explosive,
                 "is_early_rev": cond_early_rev,
                 "early_rev_type": early_rev_type,
+                "is_dk7": cond_dk7,
+                "dk7_box_color": dk7_box_color,
                 "is_new": cond_new,
                 "is_old": cond_old,
                 "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
                 "Chi tiết ĐK 4 (Sắp Break Res)": near_break_detail if near_break_detail else "Chưa xuất hiện",
                 "Chi tiết ĐK 5 (Sắp Bùng Nổ)": explosive_detail if explosive_detail else "Chưa xuất hiện",
                 "Chi tiết ĐK 6 (Đảo chiều sớm / ST)": early_rev_detail if early_rev_detail else "Chưa xuất hiện",
+                "Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)": dk7_detail if dk7_detail else "Chưa xuất hiện",
                 "Xếp hạng kỹ thuật": rec_badge,
                 "Đánh giá MA / Dao động": ma_osc_str,
                 "Xem Biểu đồ TV": f"https://vn.tradingview.com/chart/xKsA49eB/?symbol=HOSE:{sym}",
@@ -1447,7 +1561,7 @@ class TradingViewScreener:
 
                 o_m, c_m, chg_m, rec_m = d[24], d[25], d[26], d[27]
 
-                # 0. ĐIỀU KIỆN LỌC CHUNG CHO ĐK 1-5: NẾN THÁNG PHẢI LÀ NẾN MUA (Riêng ĐK 6 xét cả nến tháng đỏ)
+                # 0. ĐIỀU KIỆN LỌC CHUNG CHO ĐK 1-5: NẾN THÁNG PHẢI LÀ NẾN MUA (Riêng ĐK 6 & 7 xét cả nến tháng đỏ)
                 is_month_buy = _is_month_buy_candle(o_m, c_m, chg_m, rec_m)
                 if not is_month_buy and not (change is not None and change >= 1.4 and symbol in daily_bars_map):
                     continue
@@ -1460,9 +1574,9 @@ class TradingViewScreener:
                     )
                 else:
                     month_candle_desc = f"🔴 Bán ({chg_m:+.1f}%)" if chg_m is not None else "🔴 Bán"
-                    cond_old, cond_new, day_status_desc = False, False, "Nến tháng đỏ (Riêng ĐK 6)"
+                    cond_old, cond_new, day_status_desc = False, False, "Nến tháng đỏ (Riêng ĐK 6 & 7)"
 
-                # 3, 4, 5 & 6. KIỂM TRA ĐIỀU KIỆN 3, 4, 5 & 6
+                # 3, 4, 5, 6 & 7. KIỂM TRA ĐIỀU KIỆN 3, 4, 5, 6 & 7
                 cond_sr_ob = False
                 sr_ob_type = ""
                 sr_ob_detail = ""
@@ -1473,6 +1587,9 @@ class TradingViewScreener:
                 cond_early_rev = False
                 early_rev_type = ""
                 early_rev_detail = ""
+                cond_dk7 = False
+                dk7_box_color = ""
+                dk7_detail = ""
                 bars = daily_bars_map.get(symbol)
                 if bars:
                     if is_month_buy:
@@ -1499,10 +1616,18 @@ class TradingViewScreener:
                         cond_early_rev = True
                         early_rev_type = early_info.get("type", "")
                         early_rev_detail = early_info.get("desc", "")
+                        # 7. KIỂM TRA ĐIỀU KIỆN 7: ĐK 6 + Low T-1 là giá thấp nhất đáy hộp hiện tại (1D)
+                        is_dk7, dk7_info = check_condition_7_box_bottom_dk6(
+                            bars, precomputed_cond6=(is_early, early_info)
+                        )
+                        if is_dk7:
+                            cond_dk7 = True
+                            dk7_box_color = dk7_info.get("box_color", "")
+                            dk7_detail = dk7_info.get("desc", "")
 
                 # Phân loại nhãn vào cột 'ĐK Lọc'
                 filter_cond_label, filter_cond_key, cond_rank = classify_filter_conditions(
-                    cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive, cond_early_rev
+                    cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive, cond_early_rev, cond_dk7
                 )
                 if filter_cond_label is None:
                     continue  # Không thỏa mãn điều kiện nào thì bỏ qua
@@ -1521,6 +1646,8 @@ class TradingViewScreener:
                     "is_explosive": cond_explosive,
                     "is_early_rev": cond_early_rev,
                     "early_rev_type": early_rev_type,
+                    "is_dk7": cond_dk7,
+                    "dk7_box_color": dk7_box_color,
                     "is_new": cond_new,
                     "is_old": cond_old,
                     "_cond_rank": cond_rank,
@@ -1529,6 +1656,7 @@ class TradingViewScreener:
                     "Chi tiết ĐK 4 (Sắp Break Res)": near_break_detail if near_break_detail else "Chưa xuất hiện",
                     "Chi tiết ĐK 5 (Sắp Bùng Nổ)": explosive_detail if explosive_detail else "Chưa xuất hiện",
                     "Chi tiết ĐK 6 (Đảo chiều sớm / ST)": early_rev_detail if early_rev_detail else "Chưa xuất hiện",
+                    "Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)": dk7_detail if dk7_detail else "Chưa xuất hiện",
                     "Đánh giá MA / Dao động": ma_osc_desc,
                     "Link TradingView": tv_link,
                     "Xem Biểu đồ TV": tv_link,
@@ -1574,7 +1702,7 @@ def main():
     print("=" * 110)
     print("📈 TRADINGVIEW REALTIME STOCK SCREENER - VNINDEX (HOSE)")
     print("🎯 BỘ LỌC ĐA ĐIỀU KIỆN (Tối ưu cho hiển thị Điện thoại & Máy tính)")
-    print("   ★ [ĐIỀU KIỆN CHUNG (ĐK 1-5)]: Nến Tháng (1M) bắt buộc phải là NẾN MUA (Riêng ĐK 6 xét cả khi Nến Tháng đỏ).")
+    print("   ★ [ĐIỀU KIỆN CHUNG (ĐK 1-5)]: Nến Tháng (1M) bắt buộc phải là NẾN MUA (Riêng ĐK 6 & 7 xét cả khi Nến Tháng đỏ).")
     print("   1. [ĐIỀU KIỆN CŨ]: Tuần (1W) MACD Xanh cắt lên Signal Cam.")
     print("   2. [ĐIỀU KIỆN MỚI]: Tuần (1W) MACD Xanh hướng lên & trên Signal Cam, Histogram đổi màu;")
     print("                        Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.")
@@ -1586,6 +1714,8 @@ def main():
     print("                                    nhưng không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x TB 10 phiên liền trước.")
     print("   6. [ĐIỀU KIỆN 6 (NGÀY ĐẦU SÓNG >8%/3P)]: (6A - Bứt phá) Ngày & Tuần xanh, tăng >= 2.5%, vượt đỉnh 5P, >SMA20, MACD>Sig, Hist tăng, Vol > 2x TB20;")
     print("                                          HOẶC (6B - Đảo chiều đáy) <=SMA20, giảm >=10% (60P), xanh >= 1.5%, Hist tăng + (4C Đỏ đậm->nhạt / cắt EMA9), Vol >= 1x TB20.")
+    print("   7. [ĐIỀU KIỆN 7 (ĐK 6 TẠI ĐÁY HỘP 1D)]: Thỏa ĐK 6 và trên Hộp ChartPrime 1D hiện tại (Xanh/Đỏ), Low ngày liền trước (T-1)")
+    print("                                          là mức thấp nhất từ khi tạo hộp đến nay VÀ nằm trong/chạm vùng đáy hộp (Low <= top, >= bot - 3.5%).")
     print("=" * 110)
 
     screener = TradingViewScreener()
@@ -1610,6 +1740,7 @@ def main():
         "Chi tiết ĐK 4 (Sắp Break Res)",
         "Chi tiết ĐK 5 (Sắp Bùng Nổ)",
         "Chi tiết ĐK 6 (Đảo chiều sớm / ST)",
+        "Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)",
         "Xếp hạng kỹ thuật", 
         "Giá (VNĐ)", 
         "Thay đổi (%)", 
@@ -1624,10 +1755,11 @@ def main():
     c_near = len(df_result[df_result["is_near_break"] == True])
     c_exp = len(df_result[df_result["is_explosive"] == True])
     c_early = len(df_result[df_result["is_early_rev"] == True])
+    c_dk7 = len(df_result[df_result["is_dk7"] == True])
     c_box = len(df_result[(df_result["is_sr"] == True) & (df_result["sr_type"].str.contains("Đáy Hộp Xanh", na=False))])
     c_new = len(df_result[df_result["is_new"] == True])
     c_old = len(df_result[df_result["is_old"] == True])
-    print(f"\n📊 Thống kê: {len(df_result)} tổng mã | {c_br} mã Break Res | {c_near} mã Sắp Break Res (ĐK 4) | {c_exp} mã Sắp Bùng Nổ (ĐK 5) | {c_early} mã Đảo chiều sớm/ST (ĐK 6) | {c_box} mã Gần Đáy Hộp Xanh | {c_new} mã ĐK mới | {c_old} mã ĐK cũ.")
+    print(f"\n📊 Thống kê: {len(df_result)} tổng mã | {c_br} mã Break Res | {c_near} mã Sắp Break Res (ĐK 4) | {c_exp} mã Sắp Bùng Nổ (ĐK 5) | {c_early} mã Đảo chiều sớm/ST (ĐK 6) | {c_dk7} mã ĐK 7 (Đáy hộp 1D) | {c_box} mã Gần Đáy Hộp Xanh | {c_new} mã ĐK mới | {c_old} mã ĐK cũ.")
 
     output_csv = "ket_qua_loc_tradingview.csv"
     df_result.to_csv(output_csv, index=False, encoding="utf-8-sig")
