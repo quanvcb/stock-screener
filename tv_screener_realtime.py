@@ -29,10 +29,11 @@ Tiêu chí lọc:
    - Nhánh 6B (Hình thái 2 — Tạo đáy & Đảo chiều sớm): Close <= SMA20, chiết khấu >= 10% từ đỉnh 60 phiên,
      Nến Ngày xanh tăng >= 1.5% đóng cửa top 35% biên độ, Histogram 1D tăng kèm (MACD 4C Đỏ đậm -> Đỏ nhạt
      HOẶC cắt lên EMA9) và Vol >= 1.0x TB20.
-7. ĐIỀU KIỆN 7 (ĐK 6 TẠI ĐÁY HỘP HIỆN TẠI 1D):
-   - Cổ phiếu thỏa Điều kiện 6 (6A hoặc 6B), đồng thời xét trên Hộp ChartPrime 1D hiện tại (cả Hộp Xanh & Hộp Đỏ):
-     giá thấp nhất (Low) của ngày liền trước 1 ngày (T-1) là mức thấp nhất kể từ khi hộp hình thành đến nay
-     VÀ nằm trong/chạm vùng đáy hộp (Low[T-1] <= top hộp và >= bot * 0.965).
+7. ĐIỀU KIỆN 7 (ĐK 5/6 GẦN ĐÁY HỘP HIỆN TẠI 1D):
+   - Chỉ xét đối với các ngày/cổ phiếu thỏa Điều kiện 6 (6A/6B) HOẶC Điều kiện 5 (Sắp Bùng Nổ),
+     đồng thời có Hộp ChartPrime 1D hiện tại (Xanh hoặc Đỏ):
+     so sánh độ chênh lệch giữa giá thấp nhất (Low) của ngày hiện tại (T) với giá thấp nhất của ngày có Low thấp nhất
+     trong hộp hiện tại (min(Low[box_bar..T])), không giới hạn ngưỡng % và sắp xếp từ gần nhất đến xa nhất.
 """
 
 import sys
@@ -910,6 +911,7 @@ def check_condition_7_box_bottom_dk6(
     bars,
     precomputed_cp_d=None,
     precomputed_cond6=None,
+    precomputed_cond5=None,
     precomputed_hd=None,
     precomputed_rsi=None,
     precomputed_md=None,
@@ -917,13 +919,13 @@ def check_condition_7_box_bottom_dk6(
     precomputed_w_stats=None,
 ):
     """
-    Kiểm tra ĐIỀU KIỆN 7 (ĐK 6 TẠI ĐÁY HỘP HIỆN TẠI 1D):
-    - Cổ phiếu thỏa Điều kiện 6 (6A hoặc 6B).
+    Kiểm tra ĐIỀU KIỆN 7 (ĐK 5/6 GẦN GIÁ THẤP NHẤT HỘP HIỆN TẠI 1D):
+    - Chỉ so giá thấp nhất đối với các ngày/cổ phiếu thỏa Điều kiện 6 (6A/6B) HOẶC Điều kiện 5 (Sắp Bùng Nổ).
     - Xét trên các hộp ChartPrime khung Ngày (1D) đang hiện hữu (cả Hộp Xanh và Hộp Đỏ):
-      1. Giá thấp nhất (Low) của ngày liền trước 1 ngày (T-1) là mức thấp nhất kể từ khi hộp hiện tại hình thành đến nay:
-         Low[T-1] <= min(Low[box_bar..T]).
-      2. Giá thấp nhất (Low) ngày T-1 nằm trong hoặc chạm vùng đáy hộp:
-         Low[T-1] <= top hộp và Low[T-1] >= bot * 0.965 (gần mép dưới bot, tối đa -3.5%).
+      - Tìm giá thấp nhất của ngày có giá thấp nhất trong hộp hiện tại: min_l_box = min(Low[box_bar..T]).
+      - Tính độ chênh lệch giữa giá thấp nhất (Low) của ngày hiện tại (T) với min_l_box:
+        dist_min_pct = abs(Low[T] - min_l_box) / min_l_box * 100.
+      - Không giới hạn ngưỡng %; chọn hộp có min_l_box gần Low[T] nhất để xếp hạng & sắp xếp từ gần nhất đến xa nhất.
     """
     if not bars or 'c' not in bars:
         return False, {}
@@ -948,53 +950,114 @@ def check_condition_7_box_bottom_dk6(
             precomputed_sd=precomputed_sd,
             precomputed_w_stats=precomputed_w_stats,
         )
-    if not is_dk6:
+
+    cp_d = precomputed_cp_d
+
+    if precomputed_cond5 is not None:
+        is_dk5, dk5_info = precomputed_cond5
+    else:
+        if cp_d is None:
+            cp_d = _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0)
+        is_dk5, dk5_info = check_condition_5_explosive(
+            bars,
+            precomputed_cp_d=cp_d,
+            precomputed_w_stats=precomputed_w_stats,
+        )
+
+    if not (is_dk6 or is_dk5):
         return False, {}
 
-    cp_d = precomputed_cp_d if precomputed_cp_d is not None else _calc_chartprime_sr_boxes(
-        o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0
-    )
+    if cp_d is None:
+        cp_d = _calc_chartprime_sr_boxes(
+            o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0
+        )
     if not cp_d:
         return False, {}
 
-    l_prev = float(l[-2])
+    l_curr = float(l[-1])
     t = bars.get('t', [])
-    dk6_type = dk6_info.get("type", "ĐK 6")
+    src_parts = []
+    if is_dk6:
+        src_parts.append(dk6_info.get("type", "ĐK 6"))
+    if is_dk5:
+        src_parts.append("ĐK 5 Sắp Bùng Nổ")
+    src_type = " + ".join(src_parts)
 
-    # Ưu tiên kiểm tra Hộp Xanh trước, sau đó Hộp Đỏ; trong cùng màu ưu tiên gần mép đáy nhất
-    for box_color, box_list in (
+    best_match = None
+    # Xét cả Hộp Xanh và Hộp Đỏ 1D hiện tại; chọn hộp có giá Low thấp nhất trong hộp gần Low ngày hiện tại nhất
+    for color_prio, (box_color, box_list) in enumerate((
         ("Hộp Xanh", cp_d.get("green_boxes", [])),
         ("Hộp Đỏ", cp_d.get("red_boxes", [])),
-    ):
-        candidates = sorted(box_list, key=lambda bx: abs(l_prev - bx[0]))
-        for bot, top, bx_bar, kind in candidates:
-            if bx_bar is None or bx_bar < 0 or bx_bar >= n - 1 or bot <= 0:
+    )):
+        for bot, top, bx_bar, kind in box_list:
+            if bx_bar is None or bx_bar < 0 or bx_bar >= n or bot <= 0:
                 continue
-            min_l_box = float(np.min(l[bx_bar:]))
-            dist_bot_pct = (l_prev - bot) / bot * 100.0
-            if l_prev <= min_l_box + 1e-9 and l_prev <= top and dist_bot_pct >= -3.5:
-                box_date = ""
-                if t is not None and len(t) == n and bx_bar < len(t):
-                    box_date = datetime.fromtimestamp(int(t[bx_bar]), tz=VN_TZ).strftime("%d/%m/%Y")
-                kind_lbl = "Hỗ trợ" if kind == "sup" else "Flip"
-                date_part = f", tạo {box_date}" if box_date else ""
-                desc = (
-                    f"{box_color} 1D ({kind_lbl}) {bot:.1f}–{top:.1f}{date_part} | "
-                    f"Low T-1={l_prev:.2f} thấp nhất hộp ({dist_bot_pct:+.1f}% đáy) | {dk6_type}"
-                )
-                return True, {
-                    "type": f"ĐK 7 ({box_color})",
+            l_slice = l[bx_bar:]
+            min_idx_rel = int(np.argmin(l_slice))
+            min_bar = int(bx_bar) + min_idx_rel
+            min_l_box = float(l[min_bar])
+            if min_l_box <= 0:
+                continue
+            dist_min_pct = abs(l_curr - min_l_box) / min_l_box * 100.0
+            sort_key = (round(dist_min_pct, 9), color_prio, -int(bx_bar))
+            if best_match is None or sort_key < best_match["sort_key"]:
+                best_match = {
+                    "sort_key": sort_key,
                     "box_color": box_color,
-                    "box_kind": kind,
-                    "box_bot": round(float(bot), 2),
-                    "box_top": round(float(top), 2),
-                    "l_prev": round(l_prev, 2),
-                    "dist_bot_pct": round(float(dist_bot_pct), 2),
-                    "dk6_type": dk6_type,
-                    "desc": desc,
+                    "bot": float(bot),
+                    "top": float(top),
+                    "bx_bar": int(bx_bar),
+                    "kind": kind,
+                    "min_bar": min_bar,
+                    "min_l_box": min_l_box,
+                    "dist_min_pct": float(dist_min_pct),
                 }
 
-    return False, {}
+    if best_match is None:
+        return False, {}
+
+    box_color = best_match["box_color"]
+    bot = best_match["bot"]
+    top = best_match["top"]
+    bx_bar = best_match["bx_bar"]
+    kind = best_match["kind"]
+    min_bar = best_match["min_bar"]
+    min_l_box = best_match["min_l_box"]
+    dist_min_pct = best_match["dist_min_pct"]
+
+    box_date = ""
+    min_date = ""
+    if t is not None and len(t) == n:
+        if bx_bar < len(t):
+            box_date = datetime.fromtimestamp(int(t[bx_bar]), tz=VN_TZ).strftime("%d/%m/%Y")
+        if min_bar < len(t):
+            min_date = datetime.fromtimestamp(int(t[min_bar]), tz=VN_TZ).strftime("%d/%m/%Y")
+
+    kind_lbl = "Hỗ trợ" if kind == "sup" else "Flip"
+    date_part = f", tạo {box_date}" if box_date else ""
+    min_date_part = f" ({min_date})" if min_date else ""
+    if min_bar == n - 1 or dist_min_pct <= 1e-9:
+        diff_lbl = "Chênh +0.00% (trùng đáy hộp)"
+    else:
+        diff_lbl = f"Chênh +{dist_min_pct:.2f}%"
+    desc = (
+        f"{diff_lbl} | {box_color} 1D ({kind_lbl}) {bot:.1f}–{top:.1f}{date_part} | "
+        f"Low T={l_curr:.2f}, Min hộp={min_l_box:.2f}{min_date_part} | {src_type}"
+    )
+    return True, {
+        "type": f"ĐK 7 ({box_color})",
+        "box_color": box_color,
+        "box_kind": kind,
+        "box_bot": round(bot, 2),
+        "box_top": round(top, 2),
+        "l_curr": round(l_curr, 2),
+        "min_l_box": round(min_l_box, 2),
+        "min_bar": min_bar,
+        "min_date": min_date,
+        "dist_min_pct": round(dist_min_pct, 4),
+        "dk6_type": src_type,
+        "desc": desc,
+    }
 
 def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break=False, cond_explosive=False, cond_early_rev=False, cond_dk7=False):
     """Phân loại nhãn ĐK Lọc, khóa lọc và thứ hạng ưu tiên thống nhất cho CLI & Web."""
@@ -1038,7 +1101,7 @@ def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_
     if cond_old:
         return f"🟠 ĐK cũ{rev_suffix}", "old", 17
     if cond_dk7:
-        return "💎 ĐK 7 (ĐK 6 Đáy hộp)", "dk7_box_bottom", 18
+        return "💎 ĐK 7 (ĐK 5/6 Đáy hộp)", "dk7_box_bottom", 18
     if cond_early_rev:
         return "🎯 ĐK 6 (Ngày đầu sóng)", "early_rev_only", 19
     return None, "", 99
@@ -1283,12 +1346,15 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
             cond_near_break = False
             near_break_detail = ""
             cond_explosive = False
+            exp_info = {}
             explosive_detail = ""
             cond_early_rev = False
             early_rev_type = ""
+            early_info = {}
             early_rev_detail = ""
             cond_dk7 = False
             dk7_box_color = ""
+            dk7_dist_pct = None
             dk7_detail = ""
             cp_d = p["cp_snapshots"].get(end_idx)
             if cp_d is not None and is_month_buy:
@@ -1328,14 +1394,18 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 cond_early_rev = True
                 early_rev_type = early_info.get("type", "")
                 early_rev_detail = early_info.get("desc", "")
+
+            if cond_early_rev or cond_explosive:
                 is_dk7, dk7_info = check_condition_7_box_bottom_dk6(
                     sub_bars,
                     precomputed_cp_d=cp_d,
-                    precomputed_cond6=(is_early, early_info),
+                    precomputed_cond6=(cond_early_rev, early_info),
+                    precomputed_cond5=(cond_explosive, exp_info),
                 )
                 if is_dk7:
                     cond_dk7 = True
                     dk7_box_color = dk7_info.get("box_color", "")
+                    dk7_dist_pct = dk7_info.get("dist_min_pct")
                     dk7_detail = dk7_info.get("desc", "")
 
             filter_cond_badge, filter_cond_key, cond_rank = classify_filter_conditions(
@@ -1372,6 +1442,7 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 "early_rev_type": early_rev_type,
                 "is_dk7": cond_dk7,
                 "dk7_box_color": dk7_box_color,
+                "dk7_dist_pct": dk7_dist_pct,
                 "is_new": cond_new,
                 "is_old": cond_old,
                 "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": sr_ob_detail if sr_ob_detail else "Chưa xuất hiện",
@@ -1583,12 +1654,15 @@ class TradingViewScreener:
                 cond_near_break = False
                 near_break_detail = ""
                 cond_explosive = False
+                exp_info = {}
                 explosive_detail = ""
                 cond_early_rev = False
                 early_rev_type = ""
+                early_info = {}
                 early_rev_detail = ""
                 cond_dk7 = False
                 dk7_box_color = ""
+                dk7_dist_pct = None
                 dk7_detail = ""
                 bars = daily_bars_map.get(symbol)
                 if bars:
@@ -1616,13 +1690,17 @@ class TradingViewScreener:
                         cond_early_rev = True
                         early_rev_type = early_info.get("type", "")
                         early_rev_detail = early_info.get("desc", "")
-                        # 7. KIỂM TRA ĐIỀU KIỆN 7: ĐK 6 + Low T-1 là giá thấp nhất đáy hộp hiện tại (1D)
+                    # 7. KIỂM TRA ĐIỀU KIỆN 7: Chỉ so giá thấp nhất đối với ngày đạt ĐK 6 hoặc ĐK 5
+                    if cond_early_rev or cond_explosive:
                         is_dk7, dk7_info = check_condition_7_box_bottom_dk6(
-                            bars, precomputed_cond6=(is_early, early_info)
+                            bars,
+                            precomputed_cond6=(cond_early_rev, early_info),
+                            precomputed_cond5=(cond_explosive, exp_info),
                         )
                         if is_dk7:
                             cond_dk7 = True
                             dk7_box_color = dk7_info.get("box_color", "")
+                            dk7_dist_pct = dk7_info.get("dist_min_pct")
                             dk7_detail = dk7_info.get("desc", "")
 
                 # Phân loại nhãn vào cột 'ĐK Lọc'
@@ -1648,6 +1726,7 @@ class TradingViewScreener:
                     "early_rev_type": early_rev_type,
                     "is_dk7": cond_dk7,
                     "dk7_box_color": dk7_box_color,
+                    "dk7_dist_pct": dk7_dist_pct,
                     "is_new": cond_new,
                     "is_old": cond_old,
                     "_cond_rank": cond_rank,
@@ -1685,7 +1764,15 @@ class TradingViewScreener:
                     "BÁN MẠNH": 5
                 }
                 df["_rec_rank"] = df["Xếp hạng kỹ thuật"].map(lambda x: rank_map.get(x, 99))
-                df = df.sort_values(by=["_cond_rank", "_rec_rank", "RSI"], ascending=[True, True, False]).drop(columns=["_cond_rank", "_rec_rank"]).reset_index(drop=True)
+                df["_dk7_dist"] = pd.to_numeric(df["dk7_dist_pct"], errors="coerce").fillna(999999.0)
+                df = (
+                    df.sort_values(
+                        by=["_cond_rank", "_dk7_dist", "_rec_rank", "RSI"],
+                        ascending=[True, True, True, False],
+                    )
+                    .drop(columns=["_cond_rank", "_rec_rank", "_dk7_dist"])
+                    .reset_index(drop=True)
+                )
 
             if not df.empty and min_volume > 0:
                 df = df[df["Khối lượng"] >= min_volume].reset_index(drop=True)
@@ -1714,8 +1801,8 @@ def main():
     print("                                    nhưng không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x TB 10 phiên liền trước.")
     print("   6. [ĐIỀU KIỆN 6 (NGÀY ĐẦU SÓNG >8%/3P)]: (6A - Bứt phá) Ngày & Tuần xanh, tăng >= 2.5%, vượt đỉnh 5P, >SMA20, MACD>Sig, Hist tăng, Vol > 2x TB20;")
     print("                                          HOẶC (6B - Đảo chiều đáy) <=SMA20, giảm >=10% (60P), xanh >= 1.5%, Hist tăng + (4C Đỏ đậm->nhạt / cắt EMA9), Vol >= 1x TB20.")
-    print("   7. [ĐIỀU KIỆN 7 (ĐK 6 TẠI ĐÁY HỘP 1D)]: Thỏa ĐK 6 và trên Hộp ChartPrime 1D hiện tại (Xanh/Đỏ), Low ngày liền trước (T-1)")
-    print("                                          là mức thấp nhất từ khi tạo hộp đến nay VÀ nằm trong/chạm vùng đáy hộp (Low <= top, >= bot - 3.5%).")
+    print("   7. [ĐIỀU KIỆN 7 (ĐK 5/6 GẦN ĐÁY HỘP 1D)]: Chỉ xét ngày đạt ĐK 6 hoặc ĐK 5 và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);")
+    print("                                            so sánh Low ngày hiện tại (T) với Low thấp nhất trong hộp, sắp xếp từ gần nhất đến xa nhất.")
     print("=" * 110)
 
     screener = TradingViewScreener()
