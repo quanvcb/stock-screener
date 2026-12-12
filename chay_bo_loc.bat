@@ -14,7 +14,7 @@ echo   - ĐK 5 (SẮP BÙNG NỔ): Như Gần Đáy Hộp Xanh (1W/1D), không g
 echo                         từ đáy hộp và Vol hôm nay > 2x bình quân 10 phiên liền trước.
 echo   - ĐK 6 (NGÀY ĐẦU SÓNG): (6A - Bứt phá) Ngày ^& Tuần xanh, tăng ^>= 2.5%%, vượt đỉnh 5P, ^> SMA20, MACD ^> Sig, Hist tăng, Vol ^> 2x TB20;
 echo                           HOẶC (6B - Đảo chiều đáy) ^<= SMA20, giảm ^>= 10%% (60P), xanh ^>= 1.5%%, Hist tăng + (Đỏ đậm-^>nhạt / cắt EMA9), Vol ^>= 1x TB20.
-echo   - ĐK 7 (ĐK 5/6 GẦN ĐÁY HỘP 1D): Chỉ xét ngày đạt ĐK 6 hoặc ĐK 5, so sánh Low ngày hiện tại với Low thấp nhất trong hộp 1D hiện tại và sắp xếp từ gần nhất đến xa nhất.
+echo   - ĐK 7 (ĐK 5/6 GẦN ĐÁY HỘP 1D): Chỉ xét ngày đạt ĐK 6 hoặc ĐK 5, Low ngày hiện tại thấp nhất kể từ sau ngày đáy hộp 1D và sắp xếp từ gần nhất đến xa nhất.
 echo ===================================================================================
 echo.
 echo [1] Chạy Web Dashboard trực tuyến (Giao diện Web Streamlit)

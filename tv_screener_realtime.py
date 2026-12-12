@@ -32,8 +32,9 @@ Tiêu chí lọc:
 7. ĐIỀU KIỆN 7 (ĐK 5/6 GẦN ĐÁY HỘP HIỆN TẠI 1D):
    - Chỉ xét đối với các ngày/cổ phiếu thỏa Điều kiện 6 (6A/6B) HOẶC Điều kiện 5 (Sắp Bùng Nổ),
      đồng thời có Hộp ChartPrime 1D hiện tại (Xanh hoặc Đỏ):
-     so sánh độ chênh lệch giữa giá thấp nhất (Low) của ngày hiện tại (T) với giá thấp nhất của ngày có Low thấp nhất
-     trong hộp hiện tại (min(Low[box_bar..T])), không giới hạn ngưỡng % và sắp xếp từ gần nhất đến xa nhất.
+     giá thấp nhất (Low) của ngày hiện tại (T) phải là mức thấp nhất kể từ sau ngày tạo đáy hộp
+     (Low[T] <= min(Low[min_bar+1..T-1]), tức chưa có phiên nào sau đáy hộp có Low thấp hơn Low[T]),
+     và sắp xếp theo độ chênh lệch với đáy hộp từ gần nhất đến xa nhất.
 """
 
 import sys
@@ -922,10 +923,10 @@ def check_condition_7_box_bottom_dk6(
     Kiểm tra ĐIỀU KIỆN 7 (ĐK 5/6 GẦN GIÁ THẤP NHẤT HỘP HIỆN TẠI 1D):
     - Chỉ so giá thấp nhất đối với các ngày/cổ phiếu thỏa Điều kiện 6 (6A/6B) HOẶC Điều kiện 5 (Sắp Bùng Nổ).
     - Xét trên các hộp ChartPrime khung Ngày (1D) đang hiện hữu (cả Hộp Xanh và Hộp Đỏ):
-      - Tìm giá thấp nhất của ngày có giá thấp nhất trong hộp hiện tại: min_l_box = min(Low[box_bar..T]).
-      - Tính độ chênh lệch giữa giá thấp nhất (Low) của ngày hiện tại (T) với min_l_box:
-        dist_min_pct = abs(Low[T] - min_l_box) / min_l_box * 100.
-      - Không giới hạn ngưỡng %; chọn hộp có min_l_box gần Low[T] nhất để xếp hạng & sắp xếp từ gần nhất đến xa nhất.
+      - Tìm ngày có giá thấp nhất trong hộp hiện tại: min_bar = argmin(Low[box_bar..T]), min_l_box = Low[min_bar].
+      - Yêu cầu ngày hiện tại (T) phải có Low gần đáy hộp nhất kể từ sau ngày min_bar
+        (tức min_bar >= T-1 hoặc Low[T] <= min(Low[min_bar+1..T-1]); loại trường hợp đã có phiên sau min_bar thấp hơn Low[T]).
+      - Tính độ chênh lệch dist_min_pct = abs(Low[T] - min_l_box) / min_l_box * 100 và sắp xếp từ gần nhất đến xa nhất.
     """
     if not bars or 'c' not in bars:
         return False, {}
@@ -998,6 +999,10 @@ def check_condition_7_box_bottom_dk6(
             min_l_box = float(l[min_bar])
             if min_l_box <= 0:
                 continue
+            if min_bar < n - 2:
+                min_after = float(np.min(l[min_bar + 1 : n - 1]))
+                if l_curr > min_after + 1e-9:
+                    continue
             dist_min_pct = abs(l_curr - min_l_box) / min_l_box * 100.0
             sort_key = (round(dist_min_pct, 9), color_prio, -int(bx_bar))
             if best_match is None or sort_key < best_match["sort_key"]:
@@ -1802,7 +1807,7 @@ def main():
     print("   6. [ĐIỀU KIỆN 6 (NGÀY ĐẦU SÓNG >8%/3P)]: (6A - Bứt phá) Ngày & Tuần xanh, tăng >= 2.5%, vượt đỉnh 5P, >SMA20, MACD>Sig, Hist tăng, Vol > 2x TB20;")
     print("                                          HOẶC (6B - Đảo chiều đáy) <=SMA20, giảm >=10% (60P), xanh >= 1.5%, Hist tăng + (4C Đỏ đậm->nhạt / cắt EMA9), Vol >= 1x TB20.")
     print("   7. [ĐIỀU KIỆN 7 (ĐK 5/6 GẦN ĐÁY HỘP 1D)]: Chỉ xét ngày đạt ĐK 6 hoặc ĐK 5 và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);")
-    print("                                            so sánh Low ngày hiện tại (T) với Low thấp nhất trong hộp, sắp xếp từ gần nhất đến xa nhất.")
+    print("                                            Low ngày hiện tại (T) phải thấp nhất kể từ sau ngày đáy hộp (chưa có phiên sau đáy hộp thấp hơn Low[T]), sắp xếp từ gần nhất đến xa nhất.")
     print("=" * 110)
 
     screener = TradingViewScreener()

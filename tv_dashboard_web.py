@@ -13,8 +13,8 @@ Hỗ trợ 7 tiêu chí lọc kỹ thuật mạnh mẽ:
 6. [ĐK 6 (Ngày đầu sóng >8%/3P)]: (6A - Bứt phá) Nến Ngày & Tuần xanh, tăng >= 2.5%, đóng cửa top 30%, vượt đỉnh 5P, > SMA20, MACD > Sig, Hist 1D tăng, Vol > 2x TB20;
                                  HOẶC (6B - Đảo chiều đáy) <= SMA20, chiết khấu >= 10% (60P), xanh >= 1.5%, đóng cửa top 35%, Hist 1D tăng + (4C Đỏ đậm->Đỏ nhạt / cắt EMA9), Vol >= 1x TB20.
 7. [ĐK 7 (ĐK 5/6 Gần đáy hộp 1D)]: Chỉ xét ngày/cổ phiếu thỏa ĐK 6 (6A/6B) HOẶC ĐK 5 (Sắp Bùng Nổ) và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);
-                                        tính độ chênh lệch giữa giá thấp nhất (Low) ngày hiện tại (T) với giá thấp nhất
-                                        của ngày có Low thấp nhất trong hộp hiện tại, không giới hạn ngưỡng % và sắp xếp từ gần nhất đến xa nhất.
+                                        giá thấp nhất (Low) ngày hiện tại (T) phải là mức thấp nhất kể từ sau ngày đáy hộp
+                                        (chưa có phiên nào sau đáy hộp thấp hơn Low[T]), sắp xếp từ gần nhất đến xa nhất.
 """
 
 import streamlit as st
@@ -606,7 +606,7 @@ st.markdown(f"""
     • <b>[ĐK 4 (SẮP BREAK RES)]:</b> Cảnh báo sớm cổ phiếu chưa Break Res nhưng đang nén lực <b>trong hoặc sát Hộp Đỏ (&le; 3.0% tới mép trên)</b>, Nến Tuần &amp; Ngày xanh, <b>MACD &gt; Signal (1W &amp; 1D)</b>, Mua tuần &ge; 55%, Mua 5 phiên &ge; 60%, Vol5 &ge; 0.85x.<br>
     • <b>[ĐK 5 (SẮP BÙNG NỔ)]:</b> Lấy theo điều kiện <b>Hộp Xanh (1W/1D)</b> (Nến Tuần &amp; Ngày xanh, Mua tuần &ge; 45%, Buy hộp &gt; 50%, không sát Hộp Đỏ), <b>không giới hạn mức tăng giá</b> từ đáy hộp và <b>Vol hôm nay &gt; 2x bình quân 10 phiên liền trước</b>.<br>
     • <b>[ĐK 6 (NGÀY ĐẦU SÓNG &gt;8%/3P)]:</b> (<b>6A - Bứt phá xu hướng</b>) Nến Ngày &amp; Tuần xanh, tăng &ge; 2.5%, đóng cửa top 30%, vượt đỉnh 5P, &gt; SMA20, MACD &gt; Sig, Hist 1D tăng &amp; Vol &gt; 2x TB20; HOẶC (<b>6B - Đảo chiều đáy</b>) &le; SMA20, chiết khấu &ge; 10% (60P), xanh &ge; 1.5%, top 35%, Hist 1D tăng + (4C Đỏ đậm &rarr; Đỏ nhạt hoặc cắt EMA9), Vol &ge; 1x TB20.<br>
-    • <b>[ĐK 7 (ĐK 5/6 GẦN ĐÁY HỘP 1D)]:</b> Chỉ so giá thấp nhất đối với các ngày/cổ phiếu thỏa <b>ĐK 6 hoặc ĐK 5</b> và có <b>Hộp ChartPrime 1D hiện tại</b> (Xanh/Đỏ); tính độ chênh lệch giữa giá thấp nhất (<b>Low</b>) ngày hiện tại (T) với giá <b>Low thấp nhất trong hộp hiện tại</b>, không giới hạn ngưỡng % và <b>sắp xếp từ gần nhất đến xa nhất</b>.<br>
+    • <b>[ĐK 7 (ĐK 5/6 GẦN ĐÁY HỘP 1D)]:</b> Chỉ xét các ngày/cổ phiếu thỏa <b>ĐK 6 hoặc ĐK 5</b> và có <b>Hộp ChartPrime 1D hiện tại</b> (Xanh/Đỏ); giá thấp nhất (<b>Low</b>) ngày hiện tại (T) phải là <b>mức thấp nhất kể từ sau ngày đáy hộp</b> (chưa có phiên sau đáy hộp có Low thấp hơn Low[T]) và <b>sắp xếp từ gần nhất đến xa nhất</b>.<br>
     • {mode_status_text}
 </div>
 """, unsafe_allow_html=True)
