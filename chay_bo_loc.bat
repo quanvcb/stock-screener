@@ -12,8 +12,7 @@ echo   - ĐK 4 (SẮP BREAK RES): Cảnh báo sớm cổ phiếu đang nén lự
 echo                           Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua >= 55-60%%.
 echo   - ĐK 5 (SẮP BÙNG NỔ): Như Gần Đáy Hộp Xanh (1W/1D), không giới hạn mức tăng giá
 echo                         từ đáy hộp và Vol hôm nay > 2x bình quân 10 phiên liền trước.
-echo   - ĐK 6 (NGÀY ĐẦU SÓNG): Vol ^> 2x ngày liền trước; (6A - Bứt phá) Ngày ^& Tuần xanh, tăng ^>= 2.5%%, vượt đỉnh 5P, ^> SMA20, MACD ^> Sig, Hist tăng;
-echo                           HOẶC (6B - Đảo chiều đáy) ^<= SMA20, giảm ^>= 10%% (60P), Ngày xanh ^>= 1.5%%, Hist tăng + (Đỏ đậm-^>nhạt / cắt EMA9).
+echo   - ĐK 6 (NGÀY ĐẦU SÓNG): Hình thái 1 (Bứt phá): Ngày ^& Tuần xanh, Vol ^> 2x ngày liền trước, tăng ^>= 2.5%%, top 30%%, vượt đỉnh 5P, ^> SMA20, MACD ^> Sig, Hist tăng.
 echo   - ĐK 7 (ĐK 5/6 GẦN ĐÁY HỘP 1D): Chỉ xét ngày đạt ĐK 6 hoặc ĐK 5, Low ngày hiện tại thấp nhất kể từ sau ngày đáy hộp 1D và sắp xếp từ gần nhất đến xa nhất.
 echo ===================================================================================
 echo.
