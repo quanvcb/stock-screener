@@ -24,11 +24,11 @@ Tiêu chí lọc:
      so với đáy Hộp Xanh (>= 0%, bỏ trần +3.5%).
    - Khối lượng giao dịch trong ngày phải lớn hơn 2 lần bình quân 10 phiên liền trước (Vol > 2x TB10).
 6. ĐIỀU KIỆN 6 (NHẬN DIỆN NGÀY ĐẦU SÓNG TĂNG > 8% / 3 PHIÊN — 2 HÌNH THÁI KỸ THUẬT):
-   - Nhánh 6A (Hình thái 1 — Bứt phá tiếp diễn xu hướng): Nến Ngày & Tuần xanh, đóng cửa top 30% biên độ phiên,
-     tăng >= 2.5%, phá đỉnh đóng cửa 5 phiên, Close > SMA20, MACD(1D) > Signal, Histogram 1D tăng và Vol > 2x TB20.
+   - Điều kiện chung: Nến Ngày xanh và khối lượng giao dịch lớn hơn 2 lần ngày liền trước (Vol > 2x phiên trước).
+   - Nhánh 6A (Hình thái 1 — Bứt phá tiếp diễn xu hướng): Nến Tuần xanh, đóng cửa top 30% biên độ phiên,
+     tăng >= 2.5%, phá đỉnh đóng cửa 5 phiên, Close > SMA20, MACD(1D) > Signal, Histogram 1D tăng.
    - Nhánh 6B (Hình thái 2 — Tạo đáy & Đảo chiều sớm): Close <= SMA20, chiết khấu >= 10% từ đỉnh 60 phiên,
-     Nến Ngày xanh tăng >= 1.5% đóng cửa top 35% biên độ, Histogram 1D tăng kèm (MACD 4C Đỏ đậm -> Đỏ nhạt
-     HOẶC cắt lên EMA9) và Vol >= 1.0x TB20.
+     tăng >= 1.5% đóng cửa top 35% biên độ, Histogram 1D tăng kèm (MACD 4C Đỏ đậm -> Đỏ nhạt HOẶC cắt lên EMA9).
 7. ĐIỀU KIỆN 7 (ĐK 5/6 GẦN ĐÁY HỘP HIỆN TẠI 1D):
    - Chỉ xét đối với các ngày/cổ phiếu thỏa Điều kiện 6 (6A/6B) HOẶC Điều kiện 5 (Sắp Bùng Nổ),
      đồng thời có Hộp ChartPrime 1D hiện tại (Xanh hoặc Đỏ):
@@ -790,13 +790,13 @@ def check_condition_6_early_quality(
 ):
     """
     Kiểm tra ĐIỀU KIỆN 6 (NHẬN DIỆN NGÀY ĐẦU SÓNG TĂNG > 8% / 3 PHIÊN — 2 HÌNH THÁI KỸ THUẬT):
+    - Điều kiện chung: Nến Ngày xanh, Histogram 1D tăng và khối lượng giao dịch > 2x ngày liền trước (v[-1] > 2 * v[-2]).
     - Nhánh 6A (Hình thái 1 — Bứt phá tiếp diễn xu hướng):
-      Nến Ngày & Tuần xanh, đóng cửa top 30% biên độ phiên, tăng >= 2.5%, phá đỉnh đóng cửa 5 phiên,
-      Close > SMA20, MACD(1D) > Signal, Histogram 1D tăng và Vol > 2x TB20.
+      Nến Tuần xanh, đóng cửa top 30% biên độ phiên, tăng >= 2.5%, phá đỉnh đóng cửa 5 phiên,
+      Close > SMA20, MACD(1D) > Signal.
     - Nhánh 6B (Hình thái 2 — Tạo đáy & Đảo chiều sớm):
-      Close <= SMA20, chiết khấu >= 10% từ đỉnh 60 phiên, Nến Ngày xanh tăng >= 1.5%,
-      đóng cửa top 35% biên độ, Histogram 1D tăng kèm (MACD 4C Đỏ đậm -> Đỏ nhạt HOẶC cắt lên EMA9)
-      và Vol >= 1.0x TB20.
+      Close <= SMA20, chiết khấu >= 10% từ đỉnh 60 phiên, tăng >= 1.5%,
+      đóng cửa top 35% biên độ, MACD 4C Đỏ đậm -> Đỏ nhạt HOẶC cắt lên EMA9.
     """
     if not bars or 'c' not in bars:
         return False, {}
@@ -813,10 +813,11 @@ def check_condition_6_early_quality(
     if not (c[-1] > o[-1]):
         return False, {}
 
-    avg_v20 = float(np.mean(v[-20:]))
-    if avg_v20 <= 0:
+    prev_v = float(v[-2])
+    curr_v = float(v[-1])
+    if prev_v <= 0 or curr_v <= 2.0 * prev_v:
         return False, {}
-    vol_x20 = float(v[-1]) / avg_v20
+    vol_x_prev = curr_v / prev_v
     ret_1d = (float(c[-1]) - float(c[-2])) / float(c[-2]) * 100.0
     rng = float(h[-1]) - float(l[-1])
     close_pos = ((float(c[-1]) - float(l[-1])) / rng) if rng > 0 else 0.5
@@ -854,7 +855,6 @@ def check_condition_6_early_quality(
         and break_5d
         and ret_1d >= 2.5
         and close_pos >= 0.70
-        and vol_x20 > 2.0
     )
 
     # Nhánh 6B (Hình thái 2): Tạo đáy & Đảo chiều sớm từ vùng chiết khấu
@@ -873,7 +873,6 @@ def check_condition_6_early_quality(
         and ret_1d >= 1.5
         and close_pos >= 0.65
         and (hist_red_to_light or cross_ema9)
-        and vol_x20 >= 1.0
     )
 
     if not (cond_6a or cond_6b):
@@ -881,7 +880,7 @@ def check_condition_6_early_quality(
 
     parts = []
     if cond_6a:
-        parts.append(f"HT1 Bứt phá: +{ret_1d:.1f}% | Vol x{vol_x20:.1f} TB20 | Vượt đỉnh 5P, >SMA20, Tuần xanh, MACD>Sig")
+        parts.append(f"HT1 Bứt phá: +{ret_1d:.1f}% | Vol x{vol_x_prev:.1f} phiên trước | Vượt đỉnh 5P, >SMA20, Tuần xanh, MACD>Sig")
     if cond_6b:
         sig_items = []
         if hist_red_to_light:
@@ -889,7 +888,7 @@ def check_condition_6_early_quality(
         if cross_ema9:
             sig_items.append("Cắt lên EMA9")
         sig_txt = " + ".join(sig_items)
-        parts.append(f"HT2 Đảo chiều đáy: +{ret_1d:.1f}% | {sig_txt} | Chiết khấu {dd60:.1f}% (60P) | Vol x{vol_x20:.1f} TB20")
+        parts.append(f"HT2 Đảo chiều đáy: +{ret_1d:.1f}% | {sig_txt} | Chiết khấu {dd60:.1f}% (60P) | Vol x{vol_x_prev:.1f} phiên trước")
 
     if cond_6a and cond_6b:
         sub_type = "6A Bứt phá + 6B Đảo chiều"
@@ -902,7 +901,7 @@ def check_condition_6_early_quality(
         "type": sub_type,
         "is_6a": cond_6a,
         "is_6b": cond_6b,
-        "vol_x20": round(vol_x20, 2),
+        "vol_x_prev": round(vol_x_prev, 2),
         "ret_1d": round(ret_1d, 2),
         "dd60": round(dd60, 2),
         "desc": " | ".join(parts),
@@ -1827,8 +1826,8 @@ def main():
     print("                                      Nến Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua tuần >= 55%, Mua 5 phiên >= 60%, Vol5 >= 0.85x.")
     print("   5. [ĐIỀU KIỆN 5 (SẮP BÙNG NỔ)]: Như Gần Đáy Hộp Xanh (1W/1D, Nến Tuần & Ngày xanh, Buy hộp > 50%, không sát Hộp Đỏ),")
     print("                                    nhưng không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x TB 10 phiên liền trước.")
-    print("   6. [ĐIỀU KIỆN 6 (NGÀY ĐẦU SÓNG >8%/3P)]: (6A - Bứt phá) Ngày & Tuần xanh, tăng >= 2.5%, vượt đỉnh 5P, >SMA20, MACD>Sig, Hist tăng, Vol > 2x TB20;")
-    print("                                          HOẶC (6B - Đảo chiều đáy) <=SMA20, giảm >=10% (60P), xanh >= 1.5%, Hist tăng + (4C Đỏ đậm->nhạt / cắt EMA9), Vol >= 1x TB20.")
+    print("   6. [ĐIỀU KIỆN 6 (NGÀY ĐẦU SÓNG >8%/3P)]: Vol > 2x ngày liền trước; (6A - Bứt phá) Ngày & Tuần xanh, tăng >= 2.5%, vượt đỉnh 5P, >SMA20, MACD>Sig, Hist tăng;")
+    print("                                          HOẶC (6B - Đảo chiều đáy) <=SMA20, giảm >=10% (60P), Ngày xanh >= 1.5%, Hist tăng + (4C Đỏ đậm->nhạt / cắt EMA9).")
     print("   7. [ĐIỀU KIỆN 7 (ĐK 5/6 GẦN ĐÁY HỘP 1D)]: Chỉ xét ngày đạt ĐK 6 hoặc ĐK 5 và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);")
     print("                                            Low ngày hiện tại (T) phải thấp nhất kể từ sau ngày đáy hộp (chưa có phiên sau đáy hộp thấp hơn Low[T]), sắp xếp từ gần nhất đến xa nhất.")
     print("=" * 110)
