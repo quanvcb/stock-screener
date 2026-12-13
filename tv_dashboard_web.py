@@ -806,10 +806,15 @@ if is_composite:
     st.markdown('<div class="main-header">🌐 BỘ LỌC TỔNG HỢP (GOLD, BTCUSD, DXY, VN30, NDX, IXIC) - TRADINGVIEW</div>', unsafe_allow_html=True)
 else:
     st.markdown('<div class="main-header">📈 BỘ LỌC CỔ PHIẾU REALTIME - TRADINGVIEW</div>', unsafe_allow_html=True)
+composite_notice_html = (
+    "    • <b>[CHẾ ĐỘ TỔNG HỢP]:</b> Theo dõi trực tiếp toàn bộ chỉ báo kỹ thuật "
+    "(MACD 1W/1D, Histogram 4C, RSI, Xếp hạng TradingView &amp; ĐK 1–7) cho "
+    "<b>GOLD, BTCUSD, DXY, VN30, NDX, IXIC</b>.<br>\n"
+    if is_composite else ""
+)
 st.markdown(f"""
 <div class="sub-header">
-    {('• <b>[CHẾ ĐỘ TỔNG HỢP]:</b> Theo dõi trực tiếp toàn bộ chỉ báo kỹ thuật (MACD 1W/1D, Histogram 4C, RSI, Xếp hạng TradingView &amp; ĐK 1–7) cho <b>GOLD, BTCUSD, DXY, VN30, NDX, IXIC</b>.<br>' if is_composite else '')}
-    • <b>[ĐIỀU KIỆN CHUNG (ĐK 1–5)]:</b> Nến Tháng (1M) phải là <b>Nến Mua (Nến xanh / Tăng điểm)</b> <i>(Riêng ĐK 6 &amp; ĐK 7 xét cả khi Nến Tháng đỏ để bắt sớm điểm đảo chiều đáy)</i>.<br>
+{composite_notice_html}    • <b>[ĐIỀU KIỆN CHUNG (ĐK 1–5)]:</b> Nến Tháng (1M) phải là <b>Nến Mua (Nến xanh / Tăng điểm)</b> <i>(Riêng ĐK 6 &amp; ĐK 7 xét cả khi Nến Tháng đỏ để bắt sớm điểm đảo chiều đáy)</i>.<br>
     • <b>[ĐK 1 (Cũ)]:</b> Tuần (1W) MACD Xanh cắt lên Signal Cam.<br>
     • <b>[ĐK 2 (Mới)]:</b> Tuần (1W) MACD Xanh hướng lên & nằm trên Signal Cam, Histogram đổi màu | Ngày (1D) Histogram đổi màu, MACD Xanh hướng lên Signal Cam.<br>
     • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu đang ở điểm <b>Break Res</b> hoặc <b>Gần Đáy Hộp Xanh Đã Hình Thành (1W/1D)</b>, Nến tuần &amp; ngày xanh, tổng khối lượng <b>Buy từ ngày tạo hộp &gt; 50%</b>).<br>
