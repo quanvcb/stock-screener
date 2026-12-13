@@ -1021,7 +1021,7 @@ else:
     column_config = {
         "Ngày": st.column_config.TextColumn("Ngày", width=95),
         "Mã CP": st.column_config.TextColumn("Mã" if is_composite else "Mã CP", width=85 if is_composite else 75),
-        "ĐK Lọc": st.column_config.TextColumn("ĐK Lọc", width=160),
+        "ĐK Lọc": st.column_config.TextColumn("ĐK Lọc", width=380),
         "Nến Tháng": st.column_config.TextColumn("Nến Tháng", width=110),
         "Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)": st.column_config.TextColumn("Chi tiết ĐK 3 (Break / Đáy Hộp Xanh)", width=245),
         "Chi tiết ĐK 4 (Sắp Break Res)": st.column_config.TextColumn("Chi tiết ĐK 4 (Sắp Break Res)", width=245),
