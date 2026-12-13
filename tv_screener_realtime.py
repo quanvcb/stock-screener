@@ -27,8 +27,8 @@ Tiêu chí lọc:
    - Nến Ngày & Tuần xanh, khối lượng giao dịch lớn hơn 2 lần ngày liền trước (Vol > 2x phiên trước),
      đóng cửa top 30% biên độ phiên, tăng >= 2.5%, phá đỉnh đóng cửa 5 phiên,
      Close > SMA20, MACD(1D) > Signal và Histogram 1D tăng.
-7. ĐIỀU KIỆN 7 (ĐK 5/6 GẦN ĐÁY HỘP HIỆN TẠI 1D):
-   - Chỉ xét đối với các ngày/cổ phiếu thỏa Điều kiện 6 HOẶC Điều kiện 5 (Sắp Bùng Nổ),
+7. ĐIỀU KIỆN 7 (ĐK 6 GẦN ĐÁY HỘP HIỆN TẠI 1D):
+   - Chỉ xét đối với các ngày/cổ phiếu thỏa Điều kiện 6,
      đồng thời có Hộp ChartPrime 1D hiện tại (Xanh hoặc Đỏ):
      giá thấp nhất (Low) của ngày hiện tại (T) phải là mức thấp nhất kể từ sau ngày tạo đáy hộp
      (Low[T] <= min(Low[min_bar+1..T-1]), tức chưa có phiên nào sau đáy hộp có Low thấp hơn Low[T]),
@@ -864,7 +864,6 @@ def check_condition_7_box_bottom_dk6(
     bars,
     precomputed_cp_d=None,
     precomputed_cond6=None,
-    precomputed_cond5=None,
     precomputed_hd=None,
     precomputed_rsi=None,
     precomputed_md=None,
@@ -872,8 +871,8 @@ def check_condition_7_box_bottom_dk6(
     precomputed_w_stats=None,
 ):
     """
-    Kiểm tra ĐIỀU KIỆN 7 (ĐK 5/6 GẦN GIÁ THẤP NHẤT HỘP HIỆN TẠI 1D):
-    - Chỉ so giá thấp nhất đối với các ngày/cổ phiếu thỏa Điều kiện 6 HOẶC Điều kiện 5 (Sắp Bùng Nổ).
+    Kiểm tra ĐIỀU KIỆN 7 (ĐK 6 GẦN GIÁ THẤP NHẤT HỘP HIỆN TẠI 1D):
+    - Chỉ so giá thấp nhất đối với các ngày/cổ phiếu thỏa Điều kiện 6.
     - Xét trên các hộp ChartPrime khung Ngày (1D) đang hiện hữu (cả Hộp Xanh và Hộp Đỏ):
       - Tìm ngày có giá thấp nhất trong hộp hiện tại: min_bar = argmin(Low[box_bar..T]), min_l_box = Low[min_bar].
       - Yêu cầu ngày hiện tại (T) phải có Low gần đáy hộp nhất kể từ sau ngày min_bar
@@ -904,22 +903,10 @@ def check_condition_7_box_bottom_dk6(
             precomputed_w_stats=precomputed_w_stats,
         )
 
-    cp_d = precomputed_cp_d
-
-    if precomputed_cond5 is not None:
-        is_dk5, dk5_info = precomputed_cond5
-    else:
-        if cp_d is None:
-            cp_d = _calc_chartprime_sr_boxes(o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0)
-        is_dk5, dk5_info = check_condition_5_explosive(
-            bars,
-            precomputed_cp_d=cp_d,
-            precomputed_w_stats=precomputed_w_stats,
-        )
-
-    if not (is_dk6 or is_dk5):
+    if not is_dk6:
         return False, {}
 
+    cp_d = precomputed_cp_d
     if cp_d is None:
         cp_d = _calc_chartprime_sr_boxes(
             o, h, l, c, v, lookback=20, vol_len=2, box_width=1.0
@@ -929,12 +916,7 @@ def check_condition_7_box_bottom_dk6(
 
     l_curr = float(l[-1])
     t = bars.get('t', [])
-    src_parts = []
-    if is_dk6:
-        src_parts.append(dk6_info.get("type", "ĐK 6"))
-    if is_dk5:
-        src_parts.append("ĐK 5 Sắp Bùng Nổ")
-    src_type = " + ".join(src_parts)
+    src_type = dk6_info.get("type", "ĐK 6")
 
     best_match = None
     # Xét cả Hộp Xanh và Hộp Đỏ 1D hiện tại; chọn hộp có giá Low thấp nhất trong hộp gần Low ngày hiện tại nhất
@@ -1058,7 +1040,7 @@ def classify_filter_conditions(cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_
     if cond_old:
         return f"🟠 ĐK cũ{rev_suffix}", "old", 17
     if cond_dk7:
-        return "💎 ĐK 7 (ĐK 5/6 Đáy hộp)", "dk7_box_bottom", 18
+        return "💎 ĐK 7 (ĐK 6 Đáy hộp)", "dk7_box_bottom", 18
     if cond_early_rev:
         return "🎯 ĐK 6 (Ngày đầu sóng)", "early_rev_only", 19
     return None, "", 99
@@ -1360,12 +1342,11 @@ def scan_historical_dates(
                 early_rev_type = early_info.get("type", "")
                 early_rev_detail = early_info.get("desc", "")
 
-            if cond_early_rev or cond_explosive:
+            if cond_early_rev:
                 is_dk7, dk7_info = check_condition_7_box_bottom_dk6(
                     sub_bars,
                     precomputed_cp_d=cp_d,
                     precomputed_cond6=(cond_early_rev, early_info),
-                    precomputed_cond5=(cond_explosive, exp_info),
                 )
                 if is_dk7:
                     cond_dk7 = True
@@ -1670,12 +1651,11 @@ class TradingViewScreener:
                         cond_early_rev = True
                         early_rev_type = early_info.get("type", "")
                         early_rev_detail = early_info.get("desc", "")
-                    # 7. KIỂM TRA ĐIỀU KIỆN 7: Chỉ so giá thấp nhất đối với ngày đạt ĐK 6 hoặc ĐK 5
-                    if cond_early_rev or cond_explosive:
+                    # 7. KIỂM TRA ĐIỀU KIỆN 7: Chỉ so giá thấp nhất đối với ngày đạt ĐK 6
+                    if cond_early_rev:
                         is_dk7, dk7_info = check_condition_7_box_bottom_dk6(
                             bars,
                             precomputed_cond6=(cond_early_rev, early_info),
-                            precomputed_cond5=(cond_explosive, exp_info),
                         )
                         if is_dk7:
                             cond_dk7 = True
@@ -1780,7 +1760,7 @@ def main():
     print("   5. [ĐIỀU KIỆN 5 (SẮP BÙNG NỔ)]: Như Gần Đáy Hộp Xanh (1W/1D, Nến Tuần & Ngày xanh, Buy hộp > 50%, không sát Hộp Đỏ),")
     print("                                    nhưng không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x TB 10 phiên liền trước.")
     print("   6. [ĐIỀU KIỆN 6 (NGÀY ĐẦU SÓNG >8%/3P)]: Hình thái 1 (Bứt phá): Ngày & Tuần xanh, Vol > 2x ngày liền trước, tăng >= 2.5%, top 30%, vượt đỉnh 5P, >SMA20, MACD>Sig, Hist tăng.")
-    print("   7. [ĐIỀU KIỆN 7 (ĐK 5/6 GẦN ĐÁY HỘP 1D)]: Chỉ xét ngày đạt ĐK 6 hoặc ĐK 5 và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);")
+    print("   7. [ĐIỀU KIỆN 7 (ĐK 6 GẦN ĐÁY HỘP 1D)]: Chỉ xét ngày đạt ĐK 6 và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);")
     print("                                            Low ngày hiện tại (T) phải thấp nhất kể từ sau ngày đáy hộp (chưa có phiên sau đáy hộp thấp hơn Low[T]), sắp xếp từ gần nhất đến xa nhất.")
     print("=" * 110)
 
