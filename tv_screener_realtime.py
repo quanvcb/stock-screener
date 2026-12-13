@@ -1225,7 +1225,15 @@ def get_available_trading_dates(bars_map):
             date_set.add(datetime.fromtimestamp(int(ts), tz=VN_TZ).date())
     return sorted(date_set)
 
-def scan_historical_dates(bars_map, desc_map, target_dates):
+def scan_historical_dates(
+    bars_map,
+    desc_map,
+    target_dates,
+    price_scale=1000.0,
+    keep_all=False,
+    allow_zero_vol=False,
+    tv_symbol_map=None,
+):
     """
     Quét lại bộ lọc đa điều kiện (ĐK chung + ĐK 1, 2, 3, 4) cho các ngày giao dịch quá khứ.
     target_dates: iterable các datetime.date.
@@ -1254,14 +1262,14 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
         cp_record_indices = set()
         for target_d in sorted_dates:
             end_idx = date_to_idx.get(target_d)
-            if end_idx is None or end_idx < 34 or int(v[end_idx]) <= 0:
+            if end_idx is None or end_idx < 34 or (not allow_zero_vol and int(v[end_idx]) <= 0):
                 continue
             first_m = end_idx
             while first_m > 0 and dates[first_m - 1].year == target_d.year and dates[first_m - 1].month == target_d.month:
                 first_m -= 1
-            o_m = float(o[first_m]) * 1000.0
-            c_m = float(c[end_idx]) * 1000.0
-            prev_m_c = float(c[first_m - 1]) * 1000.0 if first_m > 0 else o_m
+            o_m = float(o[first_m]) * price_scale
+            c_m = float(c[end_idx]) * price_scale
+            prev_m_c = float(c[first_m - 1]) * price_scale if first_m > 0 else o_m
             chg_m = ((c_m - prev_m_c) / prev_m_c * 100.0) if prev_m_c > 0 else 0.0
             is_month_buy = _is_month_buy_candle(o_m, c_m, chg_m, None)
             if is_month_buy:
@@ -1270,14 +1278,14 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
             else:
                 prev_c_val = float(c[end_idx - 1])
                 ret_1d_tmp = ((float(c[end_idx]) - prev_c_val) / prev_c_val * 100.0) if prev_c_val > 0 else 0.0
-                if float(c[end_idx]) > float(o[end_idx]) and ret_1d_tmp >= 1.5:
+                if keep_all or (float(c[end_idx]) > float(o[end_idx]) and ret_1d_tmp >= 1.5):
                     target_entries[target_d] = (end_idx, False, f"🔴 Bán ({chg_m:+.1f}%)")
                     cp_record_indices.add(end_idx)
 
         if not target_entries:
             continue
 
-        c_vnd = c * 1000.0
+        c_vnd = c * price_scale
         md_all, sd_all, hd_all = _calc_ema_macd(c_vnd)
         rsi_all = calc_rsi_series(c_vnd, 14)
         cp_snapshots = _calc_chartprime_sr_boxes(
@@ -1292,7 +1300,7 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
             "cp_snapshots": cp_snapshots,
             "md": md_all, "sd": sd_all, "hd": hd_all,
             "rsi": rsi_all,
-            "latest_close_vnd": round(float(c_vnd[-1])),
+            "latest_close_vnd": round(float(c_vnd[-1]), 2) if price_scale == 1.0 else round(float(c_vnd[-1])),
         }
 
     records = []
@@ -1331,7 +1339,7 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
 
             df_w = w_stats["df_w"]
             if df_w is not None and len(df_w) >= 2:
-                mw_arr, sw_arr, hw_arr = _calc_ema_macd(df_w["c"].values * 1000.0)
+                mw_arr, sw_arr, hw_arr = _calc_ema_macd(df_w["c"].values * price_scale)
                 m_w, s_w, h_w = float(mw_arr[-1]), float(sw_arr[-1]), float(hw_arr[-1])
                 m_w1, s_w1, h_w1 = float(mw_arr[-2]), float(sw_arr[-2]), float(hw_arr[-2])
             else:
@@ -1417,19 +1425,34 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 cond_old, cond_new, cond_sr_ob, sr_ob_type, cond_near_break, cond_explosive, cond_early_rev, cond_dk7
             )
             if filter_cond_badge is None:
-                continue
+                if not keep_all:
+                    continue
+                filter_cond_badge = "📊 Theo dõi"
+                filter_cond_key = "watch"
+                cond_rank = 100
 
             c_vnd_slice = p["c_vnd"][:end_idx + 1]
-            close_vnd = round(float(c_vnd_slice[-1]))
-            prev_c_vnd = float(c_vnd_slice[-2]) if len(c_vnd_slice) >= 2 else float(close_vnd)
-            change_pct = round((close_vnd - prev_c_vnd) / prev_c_vnd * 100.0, 2) if prev_c_vnd > 0 else 0.0
+            raw_close = float(c_vnd_slice[-1])
+            close_vnd = round(raw_close, 2) if price_scale == 1.0 else round(raw_close)
+            prev_c_vnd = float(c_vnd_slice[-2]) if len(c_vnd_slice) >= 2 else raw_close
+            change_pct = round((raw_close - prev_c_vnd) / prev_c_vnd * 100.0, 2) if prev_c_vnd > 0 else 0.0
 
             latest_close_vnd = p["latest_close_vnd"]
-            after_pct = round((latest_close_vnd - close_vnd) / close_vnd * 100.0, 2) if close_vnd > 0 else 0.0
+            after_pct = round((latest_close_vnd - raw_close) / raw_close * 100.0, 2) if raw_close > 0 else 0.0
 
             rsi_raw = float(p["rsi"][end_idx])
             rsi_val = round(rsi_raw, 2) if not np.isnan(rsi_raw) else 0.0
             rec_badge, ma_osc_str = _calc_historical_rating(c_vnd_slice, rsi_raw, m_d, s_d)
+
+            if keep_all and (not day_detail or day_detail.startswith("Nến tháng đỏ")):
+                c_d = get_hist_color_4c(h_d, h_d1)
+                c_d1 = get_hist_color_4c(h_d1, h_d2)
+                pos_str = "Trên cam" if m_d > s_d else "Dưới cam"
+                day_detail_out = f"{c_d1} ➔ {c_d} ({pos_str})"
+            else:
+                day_detail_out = day_detail if day_detail else "Tuần cắt lên"
+
+            tv_sym = tv_symbol_map.get(sym, f"HOSE:{sym}") if tv_symbol_map else f"HOSE:{sym}"
 
             records.append({
                 "Ngày": date_str,
@@ -1457,7 +1480,7 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 "Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)": dk7_detail if dk7_detail else "Chưa xuất hiện",
                 "Xếp hạng kỹ thuật": rec_badge,
                 "Đánh giá MA / Dao động": ma_osc_str,
-                "Xem Biểu đồ TV": f"https://vn.tradingview.com/chart/xKsA49eB/?symbol=HOSE:{sym}",
+                "Xem Biểu đồ TV": f"https://vn.tradingview.com/chart/xKsA49eB/?symbol={tv_sym}",
                 "Giá (đ)": close_vnd,
                 "Thay đổi (%)": change_pct,
                 "Giá mới nhất (đ)": latest_close_vnd,
@@ -1469,7 +1492,7 @@ def scan_historical_dates(bars_map, desc_map, target_dates):
                 "MACD (1D)": round(m_d, 2),
                 "Signal (1D)": round(s_d, 2),
                 "Histogram (1D)": round(h_d, 2),
-                "Chi tiết Ngày": day_detail if day_detail else "Tuần cắt lên",
+                "Chi tiết Ngày": day_detail_out,
                 "RSI": rsi_val,
                 "Tên Doanh Nghiệp": desc_map.get(sym, ""),
             })
