@@ -11,7 +11,7 @@ Hỗ trợ 7 tiêu chí lọc kỹ thuật mạnh mẽ:
 5. [ĐK 5 (Sắp Bùng Nổ)]: Như Gần Đáy Hộp Xanh (1W/1D, Nến Tuần & Ngày xanh, Buy hộp > 50%, không sát Hộp Đỏ),
                          không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x bình quân 10 phiên liền trước.
 6. [ĐK 6 (Ngày đầu sóng >8%/3P)]: Hình thái 1 (Bứt phá): Nến Ngày & Tuần xanh, Vol > 2x ngày liền trước, tăng >= 2.5%, đóng cửa top 30%, vượt đỉnh 5P, > SMA20, MACD > Sig, Hist 1D tăng.
-7. [ĐK 7 (ĐK 6 Gần đáy hộp 1D)]: Chỉ xét ngày/cổ phiếu thỏa ĐK 6 và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);
+7. [ĐK 7 (ĐK 3/6 Gần đáy hộp 1D)]: Chỉ xét ngày/cổ phiếu thỏa ĐK 6 hoặc ĐK 3 và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);
                                         giá thấp nhất (Low) ngày hiện tại (T) phải là mức thấp nhất kể từ sau ngày đáy hộp
                                         (chưa có phiên nào sau đáy hộp thấp hơn Low[T]), sắp xếp từ gần nhất đến xa nhất.
 """
@@ -387,6 +387,7 @@ def _evaluate_scanner_row(d, sym, desc, tv_url, bars, keep_all=False, order_idx=
     # 3, 4, 5, 6 & 7. Volume-Trend OB & SR, Nhận diện ngày đầu ĐK 6 & ĐK 7
     cond_sr_ob = False
     sr_ob_type = ""
+    sr_ob_info = {}
     sr_ob_detail = ""
     cond_near_break = False
     near_break_detail = ""
@@ -408,6 +409,7 @@ def _evaluate_scanner_row(d, sym, desc, tv_url, bars, keep_all=False, order_idx=
             if is_match:
                 cond_sr_ob = True
                 sr_ob_type = info.get("type", "")
+                sr_ob_info = info
                 sr_ob_detail = info.get("desc", "")
             is_near, near_info = check_condition_4_near_break_res(
                 bars, m_w=m_w, s_w=s_w, m_d=m_d, s_d=s_d
@@ -424,10 +426,11 @@ def _evaluate_scanner_row(d, sym, desc, tv_url, bars, keep_all=False, order_idx=
             cond_early_rev = True
             early_rev_type = early_info.get("type", "")
             early_rev_detail = early_info.get("desc", "")
-        if cond_early_rev:
+        if cond_early_rev or cond_sr_ob:
             is_dk7, dk7_info = check_condition_7_box_bottom_dk6(
                 bars,
                 precomputed_cond6=(cond_early_rev, early_info),
+                precomputed_cond3=(cond_sr_ob, sr_ob_info),
             )
             if is_dk7:
                 cond_dk7 = True
@@ -491,7 +494,7 @@ def _evaluate_scanner_row(d, sym, desc, tv_url, bars, keep_all=False, order_idx=
         "Chi tiết ĐK 4 (Sắp Break Res)": near_break_detail if near_break_detail else "Chưa xuất hiện",
         "Chi tiết ĐK 5 (Sắp Bùng Nổ)": explosive_detail if explosive_detail else "Chưa xuất hiện",
         "Chi tiết ĐK 6 (Đảo chiều sớm / ST)": early_rev_detail if early_rev_detail else "Chưa xuất hiện",
-        "Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)": dk7_detail if dk7_detail else "Chưa xuất hiện",
+        "Chi tiết ĐK 7 (ĐK 3/6 Đáy hộp 1D)": dk7_detail if dk7_detail else "Chưa xuất hiện",
         "Xếp hạng kỹ thuật": rec_badge,
         "Đánh giá MA / Dao động": ma_osc_str,
         "Xem Biểu đồ TV": tv_url,
@@ -707,7 +710,7 @@ with st.sidebar:
         "🎯 Lọc theo điều kiện:",
         [
             "Tất cả", 
-            "Chỉ ĐK 7 (ĐK 6 Gần đáy hộp 1D)",
+            "Chỉ ĐK 7 (ĐK 3/6 Gần đáy hộp 1D)",
             "Chỉ ĐK 6 (HT1: Bứt phá xu hướng + Vol > 2x phiên trước)",
             "Chỉ ĐK 5 (Sắp Bùng Nổ)",
             "Chỉ ĐK 4 (Sắp Break Res)",
@@ -817,7 +820,7 @@ st.markdown(f"""
     • <b>[ĐK 4 (SẮP BREAK RES)]:</b> Cảnh báo sớm cổ phiếu chưa Break Res nhưng đang nén lực <b>trong hoặc sát Hộp Đỏ (&le; 3.0% tới mép trên)</b>, Nến Tuần &amp; Ngày xanh, <b>MACD &gt; Signal (1W &amp; 1D)</b>, Mua tuần &ge; 55%, Mua 5 phiên &ge; 60%, Vol5 &ge; 0.85x.<br>
     • <b>[ĐK 5 (SẮP BÙNG NỔ)]:</b> Lấy theo điều kiện <b>Hộp Xanh (1W/1D)</b> (Nến Tuần &amp; Ngày xanh, Mua tuần &ge; 45%, Buy hộp &gt; 50%, không sát Hộp Đỏ), <b>không giới hạn mức tăng giá</b> từ đáy hộp và <b>Vol hôm nay &gt; 2x bình quân 10 phiên liền trước</b>.<br>
     • <b>[ĐK 6 (NGÀY ĐẦU SÓNG &gt;8%/3P)]:</b> <b>Hình thái 1 - Bứt phá xu hướng</b>: Nến Ngày &amp; Tuần xanh, <b>Vol &gt; 2x ngày liền trước</b>, tăng &ge; 2.5%, đóng cửa top 30%, vượt đỉnh 5P, &gt; SMA20, MACD &gt; Sig, Hist 1D tăng.<br>
-    • <b>[ĐK 7 (ĐK 6 GẦN ĐÁY HỘP 1D)]:</b> Chỉ xét các ngày/cổ phiếu thỏa <b>ĐK 6</b> và có <b>Hộp ChartPrime 1D hiện tại</b> (Xanh/Đỏ); giá thấp nhất (<b>Low</b>) ngày hiện tại (T) phải là <b>mức thấp nhất kể từ sau ngày đáy hộp</b> (chưa có phiên sau đáy hộp có Low thấp hơn Low[T]) và <b>sắp xếp từ gần nhất đến xa nhất</b>.<br>
+    • <b>[ĐK 7 (ĐK 3/6 GẦN ĐÁY HỘP 1D)]:</b> Chỉ xét các ngày/cổ phiếu thỏa <b>ĐK 6 hoặc ĐK 3</b> và có <b>Hộp ChartPrime 1D hiện tại</b> (Xanh/Đỏ); giá thấp nhất (<b>Low</b>) ngày hiện tại (T) phải là <b>mức thấp nhất kể từ sau ngày đáy hộp</b> (chưa có phiên sau đáy hộp có Low thấp hơn Low[T]) và <b>sắp xếp từ gần nhất đến xa nhất</b>.<br>
     • {mode_status_text}
 </div>
 """, unsafe_allow_html=True)
@@ -849,8 +852,11 @@ else:
         df_stocks["dk7_box_color"] = ""
     if "dk7_dist_pct" not in df_stocks.columns:
         df_stocks["dk7_dist_pct"] = np.nan
-    if "Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)" not in df_stocks.columns:
-        df_stocks["Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)"] = "Chưa xuất hiện"
+    if "Chi tiết ĐK 7 (ĐK 3/6 Đáy hộp 1D)" not in df_stocks.columns:
+        if "Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)" in df_stocks.columns:
+            df_stocks["Chi tiết ĐK 7 (ĐK 3/6 Đáy hộp 1D)"] = df_stocks["Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)"]
+        else:
+            df_stocks["Chi tiết ĐK 7 (ĐK 3/6 Đáy hộp 1D)"] = "Chưa xuất hiện"
 
     # Lọc theo bộ chọn điều kiện sidebar
     if "Chỉ ĐK 7" in cond_filter_opt:
@@ -987,7 +993,7 @@ else:
         "Chi tiết ĐK 4 (Sắp Break Res)",
         "Chi tiết ĐK 5 (Sắp Bùng Nổ)",
         "Chi tiết ĐK 6 (Đảo chiều sớm / ST)",
-        "Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)",
+        "Chi tiết ĐK 7 (ĐK 3/6 Đáy hộp 1D)",
         "Xếp hạng kỹ thuật",
         "Đánh giá MA / Dao động",
         "Xem Biểu đồ TV",
@@ -1019,7 +1025,7 @@ else:
         "Chi tiết ĐK 4 (Sắp Break Res)": st.column_config.TextColumn("Chi tiết ĐK 4 (Sắp Break Res)", width=245),
         "Chi tiết ĐK 5 (Sắp Bùng Nổ)": st.column_config.TextColumn("Chi tiết ĐK 5 (Sắp Bùng Nổ)", width=255),
         "Chi tiết ĐK 6 (Đảo chiều sớm / ST)": st.column_config.TextColumn("Chi tiết ĐK 6 (Đảo chiều sớm / ST)", width=265),
-        "Chi tiết ĐK 7 (ĐK 6 Đáy hộp 1D)": st.column_config.TextColumn("Chi tiết ĐK 7 (ĐK 6 Gần đáy hộp 1D)", width=310),
+        "Chi tiết ĐK 7 (ĐK 3/6 Đáy hộp 1D)": st.column_config.TextColumn("Chi tiết ĐK 7 (ĐK 3/6 Gần đáy hộp 1D)", width=310),
         "Xếp hạng kỹ thuật": st.column_config.TextColumn("Xếp hạng kỹ thuật", width=125),
         "Đánh giá MA / Dao động": st.column_config.TextColumn("Đánh giá MA / Dao động", width=190),
         "Xem Biểu đồ TV": st.column_config.LinkColumn("TradingView", display_text="📊 Mở TV", width=95),
