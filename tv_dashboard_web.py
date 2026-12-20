@@ -10,7 +10,7 @@ Hỗ trợ 7 tiêu chí lọc kỹ thuật mạnh mẽ:
                            Nến Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua tuần >= 55%, Mua 5 phiên >= 60%, Vol5 >= 0.85x.
 5. [ĐK 5 (Sắp Bùng Nổ)]: Như Gần Đáy Hộp Xanh (1W/1D, Nến Tuần & Ngày xanh, Buy hộp > 50%, không sát Hộp Đỏ),
                          không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x bình quân 10 phiên liền trước.
-6. [ĐK 6 (Ngày đầu sóng >8%/3P)]: Hình thái 1 (Bứt phá): Nến Ngày & Tuần xanh, Vol > 2x ngày liền trước, tăng >= 2.5%, đóng cửa top 30%, vượt đỉnh 5P, > SMA20, MACD > Sig, Hist 1D tăng.
+6. [ĐK 6 (Ngày đầu sóng >8%/3P)]: Hình thái 1 (Bứt phá): Nến Ngày & Tuần xanh, Vol > ngày liền trước, tăng >= 2.5%, đóng cửa top 30%, vượt đỉnh 5P, > SMA20, MACD > Sig, Hist 1D tăng.
 7. [ĐK 7 (ĐK 3/6 Gần đáy hộp 1D)]: Chỉ xét ngày/cổ phiếu thỏa ĐK 6 hoặc ĐK 3 và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);
                                         giá thấp nhất (Low) ngày hiện tại (T) phải là mức thấp nhất kể từ sau ngày đáy hộp
                                         (chưa có phiên nào sau đáy hộp thấp hơn Low[T]), sắp xếp từ gần nhất đến xa nhất.
@@ -1124,7 +1124,7 @@ with st.sidebar:
         cond_filter_options = [
             "Tất cả",
             "Chỉ ĐK 7 (ĐK 3/6 Gần đáy hộp 1H)",
-            "Chỉ ĐK 6 (HT1: Bứt phá xu hướng + Vol > 2x nến 1H trước)",
+            "Chỉ ĐK 6 (HT1: Bứt phá xu hướng + Vol > nến 1H trước)",
             "Chỉ ĐK 5 (Sắp Bùng Nổ)",
             "Chỉ ĐK 4 (Sắp Break Res)",
             "Chỉ ĐK 3 (Break Res HOẶC Đáy Hộp Xanh)",
@@ -1141,7 +1141,7 @@ with st.sidebar:
         cond_filter_options = [
             "Tất cả",
             "Chỉ ĐK 7 (ĐK 3/6 Gần đáy hộp 1D)",
-            "Chỉ ĐK 6 (HT1: Bứt phá xu hướng + Vol > 2x phiên trước)",
+            "Chỉ ĐK 6 (HT1: Bứt phá xu hướng + Vol > phiên trước)",
             "Chỉ ĐK 5 (Sắp Bùng Nổ)",
             "Chỉ ĐK 4 (Sắp Break Res)",
             "Chỉ ĐK 3 (Break Res HOẶC Đáy Hộp Xanh)",
@@ -1264,7 +1264,7 @@ if is_composite_hourly:
     • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> &amp; <b>SR Breaks and Resets</b> (Tìm mã đang ở điểm <b>Break Res (1H)</b> hoặc <b>Gần Đáy Hộp Xanh Đã Hình Thành (1D/1H)</b>, Nến ngày &amp; 1H xanh, tổng khối lượng <b>Buy từ lúc tạo hộp &gt; 50%</b>).<br>
     • <b>[ĐK 4 (SẮP BREAK RES)]:</b> Cảnh báo sớm mã chưa Break Res (1H) nhưng đang nén lực <b>trong hoặc sát Hộp Đỏ 1H (&le; 3.0% tới mép trên)</b>, Nến Ngày &amp; 1H xanh, <b>MACD &gt; Signal (1D &amp; 1H)</b>, Mua ngày &ge; 55%, Mua 5 nến 1H &ge; 60%, Vol5 &ge; 0.85x.<br>
     • <b>[ĐK 5 (SẮP BÙNG NỔ)]:</b> Lấy theo điều kiện <b>Hộp Xanh (1D/1H)</b> (Nến Ngày &amp; 1H xanh, Mua ngày &ge; 45%, Buy hộp &gt; 50%, không sát Hộp Đỏ), <b>không giới hạn mức tăng giá</b> từ đáy hộp và <b>Vol nến 1H &gt; 2x bình quân 10 nến 1H liền trước</b>.<br>
-    • <b>[ĐK 6 (BỨT PHÁ KHUNG 1H)]:</b> <b>Hình thái 1 - Bứt phá xu hướng</b>: Nến 1H &amp; Ngày xanh, <b>Vol &gt; 2x nến 1H liền trước</b>, tăng &ge; 0.5%, đóng cửa top 30%, vượt đỉnh 5 nến 1H, &gt; SMA20 (1H), MACD (1H) &gt; Sig, Hist 1H tăng.<br>
+    • <b>[ĐK 6 (BỨT PHÁ KHUNG 1H)]:</b> <b>Hình thái 1 - Bứt phá xu hướng</b>: Nến 1H &amp; Ngày xanh, <b>Vol &gt; nến 1H liền trước</b>, tăng &ge; 0.5%, đóng cửa top 30%, vượt đỉnh 5 nến 1H, &gt; SMA20 (1H), MACD (1H) &gt; Sig, Hist 1H tăng.<br>
     • <b>[ĐK 7 (ĐK 3/6 GẦN ĐÁY HỘP 1H)]:</b> Chỉ xét các nến/mã thỏa <b>ĐK 6 hoặc ĐK 3</b> và có <b>Hộp ChartPrime 1H hiện tại</b> (Xanh/Đỏ); giá thấp nhất (<b>Low</b>) nến 1H hiện tại (T) phải là <b>mức thấp nhất kể từ sau nến đáy hộp</b> và <b>sắp xếp từ gần nhất đến xa nhất</b>.<br>
     • {mode_status_text}
 </div>
@@ -1284,7 +1284,7 @@ else:
     • <b>[ĐK 3 (MỚI)]:</b> Kết hợp <b>Volume-Trend Order Block Engine</b> & <b>SR Breaks and Resets</b> (Tìm cổ phiếu đang ở điểm <b>Break Res</b> hoặc <b>Gần Đáy Hộp Xanh Đã Hình Thành (1W/1D)</b>, Nến tuần &amp; ngày xanh, tổng khối lượng <b>Buy từ ngày tạo hộp &gt; 50%</b>).<br>
     • <b>[ĐK 4 (SẮP BREAK RES)]:</b> Cảnh báo sớm cổ phiếu chưa Break Res nhưng đang nén lực <b>trong hoặc sát Hộp Đỏ (&le; 3.0% tới mép trên)</b>, Nến Tuần &amp; Ngày xanh, <b>MACD &gt; Signal (1W &amp; 1D)</b>, Mua tuần &ge; 55%, Mua 5 phiên &ge; 60%, Vol5 &ge; 0.85x.<br>
     • <b>[ĐK 5 (SẮP BÙNG NỔ)]:</b> Lấy theo điều kiện <b>Hộp Xanh (1W/1D)</b> (Nến Tuần &amp; Ngày xanh, Mua tuần &ge; 45%, Buy hộp &gt; 50%, không sát Hộp Đỏ), <b>không giới hạn mức tăng giá</b> từ đáy hộp và <b>Vol hôm nay &gt; 2x bình quân 10 phiên liền trước</b>.<br>
-    • <b>[ĐK 6 (NGÀY ĐẦU SÓNG &gt;8%/3P)]:</b> <b>Hình thái 1 - Bứt phá xu hướng</b>: Nến Ngày &amp; Tuần xanh, <b>Vol &gt; 2x ngày liền trước</b>, tăng &ge; 2.5%, đóng cửa top 30%, vượt đỉnh 5P, &gt; SMA20, MACD &gt; Sig, Hist 1D tăng.<br>
+    • <b>[ĐK 6 (NGÀY ĐẦU SÓNG &gt;8%/3P)]:</b> <b>Hình thái 1 - Bứt phá xu hướng</b>: Nến Ngày &amp; Tuần xanh, <b>Vol &gt; ngày liền trước</b>, tăng &ge; 2.5%, đóng cửa top 30%, vượt đỉnh 5P, &gt; SMA20, MACD &gt; Sig, Hist 1D tăng.<br>
     • <b>[ĐK 7 (ĐK 3/6 GẦN ĐÁY HỘP 1D)]:</b> Chỉ xét các ngày/cổ phiếu thỏa <b>ĐK 6 hoặc ĐK 3</b> và có <b>Hộp ChartPrime 1D hiện tại</b> (Xanh/Đỏ); giá thấp nhất (<b>Low</b>) ngày hiện tại (T) phải là <b>mức thấp nhất kể từ sau ngày đáy hộp</b> (chưa có phiên sau đáy hộp có Low thấp hơn Low[T]) và <b>sắp xếp từ gần nhất đến xa nhất</b>.<br>
     • {mode_status_text}
 </div>

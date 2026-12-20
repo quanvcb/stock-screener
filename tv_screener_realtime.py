@@ -24,7 +24,7 @@ Tiêu chí lọc:
      so với đáy Hộp Xanh (>= 0%, bỏ trần +3.5%).
    - Khối lượng giao dịch trong ngày phải lớn hơn 2 lần bình quân 10 phiên liền trước (Vol > 2x TB10).
 6. ĐIỀU KIỆN 6 (NHẬN DIỆN NGÀY ĐẦU SÓNG TĂNG > 8% / 3 PHIÊN — HÌNH THÁI 1 BỨT PHÁ XU HƯỚNG):
-   - Nến Ngày & Tuần xanh, khối lượng giao dịch lớn hơn 2 lần ngày liền trước (Vol > 2x phiên trước),
+   - Nến Ngày & Tuần xanh, khối lượng giao dịch lớn hơn ngày liền trước (Vol > phiên trước),
      đóng cửa top 30% biên độ phiên, tăng >= 2.5%, phá đỉnh đóng cửa 5 phiên,
      Close > SMA20, MACD(1D) > Signal và Histogram 1D tăng.
 7. ĐIỀU KIỆN 7 (ĐK 3 / ĐK 6 GẦN ĐÁY HỘP HIỆN TẠI 1D):
@@ -1012,8 +1012,8 @@ def check_condition_6_early_quality(
 ):
     """
     Kiểm tra ĐIỀU KIỆN 6 (NHẬN DIỆN NẾN ĐẦU SÓNG — HÌNH THÁI 1 BỨT PHÁ XU HƯỚNG):
-    - base_tf='1D': Nến Ngày & Tuần xanh, Vol > 2x ngày trước, tăng >= 2.5%, top 30%, vượt đỉnh 5P, > SMA20, MACD(1D)>Sig, Hist(1D) tăng.
-    - base_tf='1H': Nến 1H & Ngày xanh, Vol > 2x nến 1H trước, tăng >= 0.5%, top 30%, vượt đỉnh 5 nến 1H, > SMA20(1H), MACD(1H)>Sig, Hist(1H) tăng.
+    - base_tf='1D': Nến Ngày & Tuần xanh, Vol > ngày trước, tăng >= 2.5%, top 30%, vượt đỉnh 5P, > SMA20, MACD(1D)>Sig, Hist(1D) tăng.
+    - base_tf='1H': Nến 1H & Ngày xanh, Vol > nến 1H trước, tăng >= 0.5%, top 30%, vượt đỉnh 5 nến 1H, > SMA20(1H), MACD(1H)>Sig, Hist(1H) tăng.
     """
     if not bars or 'c' not in bars:
         return False, {}
@@ -1032,7 +1032,7 @@ def check_condition_6_early_quality(
 
     prev_v = float(v[-2])
     curr_v = float(v[-1])
-    if prev_v <= 0 or curr_v <= 2.0 * prev_v:
+    if prev_v <= 0 or curr_v <= prev_v:
         return False, {}
     vol_x_prev = curr_v / prev_v
 
@@ -2305,7 +2305,7 @@ def main():
     print("                                      Nến Tuần & Ngày xanh, MACD > Signal (1W & 1D), Mua tuần >= 55%, Mua 5 phiên >= 60%, Vol5 >= 0.85x.")
     print("   5. [ĐIỀU KIỆN 5 (SẮP BÙNG NỔ)]: Như Gần Đáy Hộp Xanh (1W/1D, Nến Tuần & Ngày xanh, Buy hộp > 50%, không sát Hộp Đỏ),")
     print("                                    nhưng không giới hạn mức tăng giá từ đáy Hộp Xanh và Vol hôm nay > 2x TB 10 phiên liền trước.")
-    print("   6. [ĐIỀU KIỆN 6 (NGÀY ĐẦU SÓNG >8%/3P)]: Hình thái 1 (Bứt phá): Ngày & Tuần xanh, Vol > 2x ngày liền trước, tăng >= 2.5%, top 30%, vượt đỉnh 5P, >SMA20, MACD>Sig, Hist tăng.")
+    print("   6. [ĐIỀU KIỆN 6 (NGÀY ĐẦU SÓNG >8%/3P)]: Hình thái 1 (Bứt phá): Ngày & Tuần xanh, Vol > ngày liền trước, tăng >= 2.5%, top 30%, vượt đỉnh 5P, >SMA20, MACD>Sig, Hist tăng.")
     print("   7. [ĐIỀU KIỆN 7 (ĐK 3/6 GẦN ĐÁY HỘP 1D)]: Chỉ xét ngày đạt ĐK 6 hoặc ĐK 3 và có Hộp ChartPrime 1D hiện tại (Xanh/Đỏ);")
     print("                                            Low ngày hiện tại (T) phải thấp nhất kể từ sau ngày đáy hộp (chưa có phiên sau đáy hộp thấp hơn Low[T]), sắp xếp từ gần nhất đến xa nhất.")
     print("=" * 110)
