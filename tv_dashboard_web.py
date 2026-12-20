@@ -59,12 +59,12 @@ from tv_screener_realtime import (
 )
 
 COMPOSITE_ASSETS = [
-    {"symbol": "GOLD", "tv_ticker": "TVC:GOLD", "desc": "Gold (Vàng thế giới)", "yf_ticker": "GC=F", "session_tz": "America/New_York"},
-    {"symbol": "BTCUSD", "tv_ticker": "COINBASE:BTCUSD", "desc": "Bitcoin / US Dollar", "yf_ticker": "BTC-USD", "coinbase_pair": "BTC-USD", "session_tz": "UTC"},
-    {"symbol": "DXY", "tv_ticker": "TVC:DXY", "desc": "U.S. Dollar Currency Index", "yf_ticker": "DX-Y.NYB", "session_tz": "America/New_York"},
+    {"symbol": "GOLD", "tv_ticker": "TVC:GOLD", "desc": "Gold (Vàng thế giới)", "yf_ticker": "GC=F", "session_tz": "Asia/Ho_Chi_Minh"},
+    {"symbol": "BTCUSD", "tv_ticker": "COINBASE:BTCUSD", "desc": "Bitcoin / US Dollar", "yf_ticker": "BTC-USD", "coinbase_pair": "BTC-USD", "session_tz": "Asia/Ho_Chi_Minh"},
+    {"symbol": "DXY", "tv_ticker": "TVC:DXY", "desc": "U.S. Dollar Currency Index", "yf_ticker": "DX-Y.NYB", "session_tz": "Asia/Ho_Chi_Minh"},
     {"symbol": "VN30", "tv_ticker": "HOSE:VN30", "desc": "VN30 Index", "dchart_ticker": "VN30", "session_tz": "Asia/Ho_Chi_Minh"},
-    {"symbol": "NDX", "tv_ticker": "NASDAQ:NDX", "desc": "NASDAQ-100 Index", "yf_ticker": "^NDX", "session_tz": "America/New_York"},
-    {"symbol": "IXIC", "tv_ticker": "NASDAQ:IXIC", "desc": "NASDAQ Composite Index", "yf_ticker": "^IXIC", "session_tz": "America/New_York"},
+    {"symbol": "NDX", "tv_ticker": "NASDAQ:NDX", "desc": "NASDAQ-100 Index", "yf_ticker": "^NDX", "session_tz": "Asia/Ho_Chi_Minh"},
+    {"symbol": "IXIC", "tv_ticker": "NASDAQ:IXIC", "desc": "NASDAQ Composite Index", "yf_ticker": "^IXIC", "session_tz": "Asia/Ho_Chi_Minh"},
 ]
 
 TV_SCANNER_COLUMNS = [
@@ -441,8 +441,12 @@ def fetch_composite_daily_bars():
         if "coinbase_pair" in asset:
             d = _fetch_coinbase_bars(sess, asset["coinbase_pair"], granularity=86400, total_bars=1095)
             if d:
+                d["tz"] = asset.get("session_tz", "Asia/Ho_Chi_Minh")
                 return sym, d
-        return sym, _fetch_yahoo_daily_bars(sess, asset["yf_ticker"])
+        d = _fetch_yahoo_daily_bars(sess, asset["yf_ticker"])
+        if d:
+            d["tz"] = asset.get("session_tz", "Asia/Ho_Chi_Minh")
+        return sym, d
 
     bars_map = {}
     with ThreadPoolExecutor(max_workers=6) as executor:
@@ -492,10 +496,11 @@ def fetch_composite_hourly_bars():
         if "coinbase_pair" in asset:
             d = _fetch_coinbase_bars(sess, asset["coinbase_pair"], granularity=3600, total_bars=180 * 24)
             if d:
+                d["tz"] = asset.get("session_tz", "Asia/Ho_Chi_Minh")
                 return sym, d
         d = _fetch_yahoo_bars(sess, asset["yf_ticker"], range_str="1y", interval="1h")
-        if d and not d.get("tz"):
-            d["tz"] = asset.get("session_tz")
+        if d:
+            d["tz"] = asset.get("session_tz", "Asia/Ho_Chi_Minh")
         return sym, d
 
     bars_map = {}

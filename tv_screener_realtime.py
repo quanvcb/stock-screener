@@ -406,24 +406,25 @@ def _calc_daily_stats_from_hourly(o, h, l, c, v, t, daily_bars=None, session_tz=
             else:
                 df_d_full = None
 
-            curr_session_ts = pd.Timestamp(curr_session_date)
-            if df_d_full is not None and not df_d_full.empty:
-                df_d_hist = df_d_full[df_d_full.index < curr_session_ts]
-                df_today = pd.DataFrame(
-                    [{
-                        'o': curr_d_o, 'h': curr_d_h, 'l': curr_d_l, 'c': curr_d_c,
-                        'v': curr_d_v, 'buy_v': d_buy_v, 'sell_v': d_sell_v,
-                    }],
-                    index=pd.DatetimeIndex([curr_session_ts]),
-                )
-                df_d = pd.concat([df_d_hist, df_today])
+            df_h_sess = df_h.copy()
+            df_h_sess.index = pd.to_datetime(h_session_dates)
+            df_h_daily = df_h_sess.groupby(level=0).agg({
+                'o': 'first', 'h': 'max', 'l': 'min', 'c': 'last', 'v': 'sum',
+                'buy_v': 'sum', 'sell_v': 'sum',
+            }).dropna(subset=['c'])
+
+            if df_d_full is not None and not df_d_full.empty and not df_h_daily.empty:
+                first_h_ts = df_h_daily.index.min()
+                if len(df_h_daily) >= 2:
+                    df_d_hist = df_d_full[df_d_full.index <= first_h_ts]
+                    df_h_after = df_h_daily[df_h_daily.index > first_h_ts]
+                    df_d = pd.concat([df_d_hist, df_h_after])
+                else:
+                    curr_session_ts = pd.Timestamp(curr_session_date)
+                    df_d_hist = df_d_full[df_d_full.index < curr_session_ts]
+                    df_d = pd.concat([df_d_hist, df_h_daily])
             else:
-                df_h_sess = df_h.copy()
-                df_h_sess.index = pd.to_datetime(h_session_dates)
-                df_d = df_h_sess.groupby(level=0).agg({
-                    'o': 'first', 'h': 'max', 'l': 'min', 'c': 'last', 'v': 'sum',
-                    'buy_v': 'sum', 'sell_v': 'sum',
-                }).dropna(subset=['c'])
+                df_d = df_h_daily
             df_d_dates = [ts.date() for ts in df_d.index]
 
             prev_day_indices = [idx for idx in day_indices if idx < n - 1]
