@@ -24,7 +24,7 @@ import time
 import importlib
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from requests.adapters import HTTPAdapter
 
@@ -60,7 +60,7 @@ from tv_screener_realtime import (
 
 COMPOSITE_ASSETS = [
     {"symbol": "GOLD", "tv_ticker": "TVC:GOLD", "desc": "Gold (Vàng thế giới)", "yf_ticker": "GC=F", "session_tz": "America/New_York"},
-    {"symbol": "BTCUSD", "tv_ticker": "COINBASE:BTCUSD", "desc": "Bitcoin / US Dollar", "yf_ticker": "BTC-USD", "session_tz": "UTC"},
+    {"symbol": "BTCUSD", "tv_ticker": "COINBASE:BTCUSD", "desc": "Bitcoin / US Dollar", "yf_ticker": "BTC-USD", "coinbase_pair": "BTC-USD", "session_tz": "UTC"},
     {"symbol": "DXY", "tv_ticker": "TVC:DXY", "desc": "U.S. Dollar Currency Index", "yf_ticker": "DX-Y.NYB", "session_tz": "America/New_York"},
     {"symbol": "VN30", "tv_ticker": "HOSE:VN30", "desc": "VN30 Index", "dchart_ticker": "VN30", "session_tz": "Asia/Ho_Chi_Minh"},
     {"symbol": "NDX", "tv_ticker": "NASDAQ:NDX", "desc": "NASDAQ-100 Index", "yf_ticker": "^NDX", "session_tz": "America/New_York"},
@@ -351,6 +351,70 @@ def _fetch_yahoo_daily_bars(sess, yf_sym, range_str="3y"):
     """Tải dữ liệu nến ngày OHLCV từ Yahoo Finance cho các chỉ số/tài sản quốc tế."""
     return _fetch_yahoo_bars(sess, yf_sym, range_str=range_str, interval="1d")
 
+def _fetch_coinbase_bars(sess, pair, granularity=3600, total_bars=4320):
+    """Tải dữ liệu nến OHLCV (1H hoặc 1D) trực tiếp từ API công khai của Coinbase Exchange."""
+    now = int(time.time())
+    now_aligned = (now // granularity) * granularity + granularity
+    chunk_span = 290 * granularity
+    start_limit = now_aligned - total_bars * granularity
+    windows = []
+    end_t = now_aligned
+    while end_t > start_limit:
+        st_t = max(start_limit, end_t - chunk_span)
+        windows.append((st_t, end_t))
+        end_t = st_t
+
+    def _get_chunk(w):
+        st_t, en_t = w
+        st_iso = datetime.fromtimestamp(st_t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        en_iso = datetime.fromtimestamp(en_t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        url = (
+            f"https://api.exchange.coinbase.com/products/{pair}/candles"
+            f"?granularity={granularity}&start={st_iso}&end={en_iso}"
+        )
+        for attempt in range(3):
+            try:
+                r = sess.get(url, timeout=10)
+                if r.status_code == 200:
+                    data = r.json()
+                    if isinstance(data, list):
+                        return data
+                if r.status_code in (429, 500, 502, 503, 504):
+                    time.sleep(0.4 * (attempt + 1))
+                    continue
+            except Exception:
+                time.sleep(0.2 * (attempt + 1))
+                continue
+            break
+        return []
+
+    by_t = {}
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        for rows in executor.map(_get_chunk, windows):
+            for row in rows:
+                if len(row) < 6:
+                    continue
+                try:
+                    t_val = int(row[0])
+                    lo, hi, op, cl, vol = float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5])
+                except Exception:
+                    continue
+                by_t[t_val] = (op, hi, lo, cl, vol)
+
+    ts = sorted(by_t.keys())
+    if len(ts) < 25:
+        return None
+    return {
+        "o": [by_t[t][0] for t in ts],
+        "h": [by_t[t][1] for t in ts],
+        "l": [by_t[t][2] for t in ts],
+        "c": [by_t[t][3] for t in ts],
+        "v": [by_t[t][4] for t in ts],
+        "t": ts,
+        "s": "ok",
+        "tz": "UTC",
+    }
+
 @st.cache_data(ttl=1800)
 def fetch_composite_daily_bars():
     """Tải dữ liệu nến ngày cho bộ chỉ báo Tổng hợp: GOLD, BTCUSD, DXY, VN30, NDX, IXIC."""
@@ -374,6 +438,10 @@ def fetch_composite_daily_bars():
             except Exception:
                 pass
             return sym, None
+        if "coinbase_pair" in asset:
+            d = _fetch_coinbase_bars(sess, asset["coinbase_pair"], granularity=86400, total_bars=1095)
+            if d:
+                return sym, d
         return sym, _fetch_yahoo_daily_bars(sess, asset["yf_ticker"])
 
     bars_map = {}
@@ -421,6 +489,10 @@ def fetch_composite_hourly_bars():
             except Exception:
                 pass
             return sym, None
+        if "coinbase_pair" in asset:
+            d = _fetch_coinbase_bars(sess, asset["coinbase_pair"], granularity=3600, total_bars=180 * 24)
+            if d:
+                return sym, d
         d = _fetch_yahoo_bars(sess, asset["yf_ticker"], range_str="1y", interval="1h")
         if d and not d.get("tz"):
             d["tz"] = asset.get("session_tz")
